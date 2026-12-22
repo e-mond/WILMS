@@ -2,15 +2,16 @@ import { PageShell } from '@/components/layout/PageShell';
 import { AdminFeeRecordingPanel } from '@/features/admin-fee/components/AdminFeeRecordingPanel';
 
 interface AdminFeeBorrowerPageProps {
-  params: {
+  params: Promise<{
     borrowerId: string;
-  };
+  }>;
 }
 
-export default function AdminFeeBorrowerPage({ params }: AdminFeeBorrowerPageProps) {
+export default async function AdminFeeBorrowerPage({ params }: AdminFeeBorrowerPageProps) {
+  const { borrowerId } = await params;
   return (
     <PageShell variant="executive">
-      <AdminFeeRecordingPanel borrowerId={params.borrowerId} />
+      <AdminFeeRecordingPanel borrowerId={borrowerId} />
     </PageShell>
   );
 }

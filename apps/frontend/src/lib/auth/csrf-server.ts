@@ -8,14 +8,14 @@ export function setCsrfCookie(response: NextResponse, token = generateCsrfToken(
   return token;
 }
 
-export function rejectInvalidCsrf(request: Request): NextResponse | null {
+export async function rejectInvalidCsrf(request: Request): Promise<NextResponse | null> {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
     return null;
   }
 
   const header = request.headers.get(CSRF_HEADER_NAME)?.trim();
-  const cookie = cookies().get(CSRF_COOKIE_NAME)?.value;
+  const cookie = (await cookies()).get(CSRF_COOKIE_NAME)?.value;
 
   if (!header || !cookie || header !== cookie) {
     return NextResponse.json({ message: 'Invalid CSRF token.' }, { status: 403 });

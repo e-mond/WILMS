@@ -1,10 +1,11 @@
 import { PageShell } from '@/components/layout/PageShell';
 import { GuarantorRecordPanel } from '@/features/records/components/GuarantorRecordPanel';
 
-export default function OfficerGuarantorRecordFilePage({ params }: { params: { phone: string } }) {
+export default async function OfficerGuarantorRecordFilePage({ params }: { params: Promise<{ phone: string }> }) {
+  const { phone } = await params;
   return (
     <PageShell variant="executive">
-      <GuarantorRecordPanel phoneKey={params.phone} />
+      <GuarantorRecordPanel phoneKey={phone} />
     </PageShell>
   );
 }

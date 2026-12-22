@@ -3,7 +3,7 @@ import { rejectInvalidCsrf } from '@/lib/auth/csrf-server';
 import { getClearSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/cookies';
 
 export async function POST(request: Request) {
-  const csrfFailure = rejectInvalidCsrf(request);
+  const csrfFailure = await rejectInvalidCsrf(request);
   if (csrfFailure) {
     return csrfFailure;
   }

@@ -6,7 +6,7 @@ import {
 } from '@/lib/auth/password-reset-upstream';
 
 export async function POST(request: Request) {
-  const csrfFailure = rejectInvalidCsrf(request);
+  const csrfFailure = await rejectInvalidCsrf(request);
   if (csrfFailure) {
     return csrfFailure;
   }

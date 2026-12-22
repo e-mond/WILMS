@@ -11,9 +11,10 @@ function resolveApiUpstream(): string {
 
 export async function GET(
   request: Request,
-  context: { params: { token: string } },
+  context: { params: Promise<{ token: string }> },
 ): Promise<Response> {
-  const token = context.params.token.replace(/\.gif$/i, '');
+  const { token: rawToken } = await context.params;
+  const token = rawToken.replace(/\.gif$/i, '');
   const upstream = `${resolveApiUpstream()}/tracking/pixel/${token}`;
   const response = await fetch(upstream, { cache: 'no-store' });
   const body = await response.arrayBuffer();

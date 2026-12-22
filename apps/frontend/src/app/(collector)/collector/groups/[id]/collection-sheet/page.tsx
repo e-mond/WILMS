@@ -2,13 +2,14 @@ import { PageShell } from '@/components/layout/PageShell';
 import { GroupCollectionSheet } from '@/features/payment-collection/components/GroupCollectionSheet';
 
 interface GroupCollectionSheetPageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
-export default function GroupCollectionSheetPage({ params }: GroupCollectionSheetPageProps) {
+export default async function GroupCollectionSheetPage({ params }: GroupCollectionSheetPageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <GroupCollectionSheet groupId={params.id} />
+      <GroupCollectionSheet groupId={id} />
     </PageShell>
   );
 }

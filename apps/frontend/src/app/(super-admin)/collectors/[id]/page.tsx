@@ -2,13 +2,14 @@ import { PageShell } from '@/components/layout/PageShell';
 import { CollectorProfilePanel } from '@/features/collector-management/components/CollectorProfilePanel';
 
 interface CollectorProfilePageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
-export default function CollectorProfilePage({ params }: CollectorProfilePageProps) {
+export default async function CollectorProfilePage({ params }: CollectorProfilePageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <CollectorProfilePanel collectorId={params.id} />
+      <CollectorProfilePanel collectorId={id} />
     </PageShell>
   );
 }

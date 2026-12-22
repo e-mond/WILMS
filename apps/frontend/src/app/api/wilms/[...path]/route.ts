@@ -47,7 +47,7 @@ async function handleRequest(request: Request, pathSegments: string[]): Promise<
     method !== 'OPTIONS' &&
     !isPhotoCapturePublicPath(path)
   ) {
-    const csrfFailure = rejectInvalidCsrf(request);
+    const csrfFailure = await rejectInvalidCsrf(request);
     if (csrfFailure) {
       return csrfFailure;
     }
@@ -61,7 +61,7 @@ async function handleRequest(request: Request, pathSegments: string[]): Promise<
     return proxyToUpstream(request, expressPathWithSearch);
   }
 
-  const sessionCookie = cookies().get(SESSION_COOKIE_NAME)?.value;
+  const sessionCookie = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   const headers = new Headers(request.headers);
   if (sessionCookie && !headers.get('authorization')) {
     headers.set('authorization', `Bearer ${sessionCookie}`);
@@ -100,7 +100,7 @@ async function proxyToUpstream(request: Request, upstreamPath: string): Promise<
   const upstream =
     process.env.WILMS_API_UPSTREAM?.trim()?.replace(/\/$/, '') || 'http://127.0.0.1:4000';
   const upstreamUrl = `${upstream}${upstreamPath}`;
-  const sessionCookie = cookies().get(SESSION_COOKIE_NAME)?.value;
+  const sessionCookie = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   const headers = sanitizeProxyRequestHeaders(request.headers);
   if (sessionCookie) {
     headers.set('authorization', `Bearer ${sessionCookie}`);
@@ -133,35 +133,40 @@ async function proxyToUpstream(request: Request, upstreamPath: string): Promise<
 
 export async function GET(
   request: Request,
-  context: { params: { path: string[] } },
+  context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
-  return handleRequest(request, context.params.path);
+  const { path } = await context.params;
+  return handleRequest(request, path);
 }
 
 export async function POST(
   request: Request,
-  context: { params: { path: string[] } },
+  context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
-  return handleRequest(request, context.params.path);
+  const { path } = await context.params;
+  return handleRequest(request, path);
 }
 
 export async function PATCH(
   request: Request,
-  context: { params: { path: string[] } },
+  context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
-  return handleRequest(request, context.params.path);
+  const { path } = await context.params;
+  return handleRequest(request, path);
 }
 
 export async function PUT(
   request: Request,
-  context: { params: { path: string[] } },
+  context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
-  return handleRequest(request, context.params.path);
+  const { path } = await context.params;
+  return handleRequest(request, path);
 }
 
 export async function DELETE(
   request: Request,
-  context: { params: { path: string[] } },
+  context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
-  return handleRequest(request, context.params.path);
+  const { path } = await context.params;
+  return handleRequest(request, path);
 }

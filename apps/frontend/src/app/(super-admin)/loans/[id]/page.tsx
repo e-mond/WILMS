@@ -2,15 +2,16 @@ import { PageShell } from '@/components/layout/PageShell';
 import { LoanDetailPanel } from '@/features/loan-management/components/LoanDetailPanel';
 
 interface LoanDetailPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-export default function LoanDetailPage({ params }: LoanDetailPageProps) {
+export default async function LoanDetailPage({ params }: LoanDetailPageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <LoanDetailPanel loanId={params.id} />
+      <LoanDetailPanel loanId={id} />
     </PageShell>
   );
 }

@@ -119,35 +119,35 @@ const nextConfig = {
     '@wilms/shared-utils',
   ],
 
-  experimental: {
+  serverExternalPackages: [
+    '@neondatabase/serverless',
+    'bcrypt',
+    'bullmq',
+    'ioredis',
+    'ws',
+    'cloudinary',
+  ],
 
-    optimizePackageImports: ['lucide-react'],
-    serverComponentsExternalPackages: [
-      '@neondatabase/serverless',
-      'bcrypt',
-      'bullmq',
-      'ioredis',
-      'ws',
-      'cloudinary',
+  // Ensure bcrypt native prebuilds ship with the API route handler on Vercel.
+  outputFileTracingIncludes: {
+    '/api/wilms/[...path]': [
+      './node_modules/bcrypt/**/*',
+      '../../node_modules/bcrypt/**/*',
+      '../../packages/domain/package.json',
+      '../../packages/domain/src/db/migrations/**/*',
+      '../../data/ghana-locations/**/*',
     ],
-    // Ensure bcrypt native prebuilds ship with the API route handler on Vercel.
-    outputFileTracingIncludes: {
-      '/api/wilms/[...path]': [
-        './node_modules/bcrypt/**/*',
-        '../../node_modules/bcrypt/**/*',
-        '../../packages/domain/package.json',
-        '../../packages/domain/src/db/migrations/**/*',
-        '../../data/ghana-locations/**/*',
-      ],
-      '/api/cron/notifications': [
-        './node_modules/bcrypt/**/*',
-        '../../node_modules/bcrypt/**/*',
-        '../../packages/domain/package.json',
-        '../../packages/domain/src/db/migrations/**/*',
-        '../../data/ghana-locations/**/*',
-      ],
-    },
+    '/api/cron/notifications': [
+      './node_modules/bcrypt/**/*',
+      '../../node_modules/bcrypt/**/*',
+      '../../packages/domain/package.json',
+      '../../packages/domain/src/db/migrations/**/*',
+      '../../data/ghana-locations/**/*',
+    ],
+  },
 
+  experimental: {
+    optimizePackageImports: ['lucide-react'],
   },
 
   webpack: (config) => {
