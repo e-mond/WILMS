@@ -23,6 +23,7 @@ import * as scheduleRepo from '../../repositories/loan-schedule.repository.js';
 import * as userRepo from '../../repositories/user.repository.js';
 import { listHolidays } from '../organization-holidays/service.js';
 import { normalizeHolidayDates } from '../../domain/loan/holiday-shift.js';
+import { localIsoDate } from '../../domain/reconciliation/weekday.js';
 import { recalculatePendingDueDatesForPaymentDay } from '../../domain/loan/schedule.js';
 import { resolveNextScheduleDueDate } from '../../domain/loan/schedule-rollover.js';
 import { refreshLoanScheduleState } from '../../domain/loan/refresh-schedule-state.js';
@@ -1117,11 +1118,129 @@ export async function buildWriteOffReport() {
   };
 }
 
-export async function buildAgingAnalysisReport() {
+export interface AgingLoanInput {
+  id: string;
+  borrowerId: string;
+  externalStatus: string;
+  outstandingPesewas: number;
+}
+
+export interface AgingScheduleWeekInput {
+  loanId: string;
+  dueDate: string;
+  status: string;
+}
+
+export function calculateAgingAndParExposure(
+  loansInput: AgingLoanInput[],
+  weeks: AgingScheduleWeekInput[],
+  todayIso: string,
+) {
+  const buckets = {
+    current: 0,
+    days1to7: 0,
+    days8to30: 0,
+    days31plus: 0,
+  };
+  const par = {
+    totalOutstandingPesewas: 0,
+    par30Pesewas: 0,
+    par60Pesewas: 0,
+    par90Pesewas: 0,
+    par30Count: 0,
+    par60Count: 0,
+    par90Count: 0,
+  };
+
+  const weeksByLoan = new Map<string, AgingScheduleWeekInput[]>();
+  for (const week of weeks) {
+    const list = weeksByLoan.get(week.loanId);
+    if (list) {
+      list.push(week);
+    } else {
+      weeksByLoan.set(week.loanId, [week]);
+    }
+  }
+
+  const rows: Array<{
+    loanId: string;
+    borrowerId: string;
+    outstandingPesewas: number;
+    daysPastDue: number;
+    bucket: keyof typeof buckets;
+  }> = [];
+
+  for (const loan of loansInput) {
+    if (loan.externalStatus !== 'ACTIVE' && loan.externalStatus !== 'DEFAULTED') {
+      continue;
+    }
+    const outstandingPesewas = Math.max(0, loan.outstandingPesewas);
+    if (outstandingPesewas <= 0) {
+      continue;
+    }
+
+    par.totalOutstandingPesewas += outstandingPesewas;
+    const loanWeeks = weeksByLoan.get(loan.id) ?? [];
+    const overdue = loanWeeks.filter(
+      (week) =>
+        week.status === 'MISSED' ||
+        week.status === 'OVERDUE' ||
+        (week.status === 'PENDING' && week.dueDate < todayIso),
+    );
+
+    if (overdue.length === 0) {
+      buckets.current += 1;
+      continue;
+    }
+
+    const oldest = overdue.map((week) => week.dueDate).sort()[0]!;
+    const daysPastDue = Math.max(
+      0,
+      Math.floor((Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${oldest}T00:00:00Z`)) / 86400000),
+    );
+    const bucket =
+      daysPastDue <= 7 ? 'days1to7' : daysPastDue <= 30 ? 'days8to30' : 'days31plus';
+    buckets[bucket] += 1;
+
+    if (daysPastDue >= 30) {
+      par.par30Pesewas += outstandingPesewas;
+      par.par30Count += 1;
+    }
+    if (daysPastDue >= 60) {
+      par.par60Pesewas += outstandingPesewas;
+      par.par60Count += 1;
+    }
+    if (daysPastDue >= 90) {
+      par.par90Pesewas += outstandingPesewas;
+      par.par90Count += 1;
+    }
+
+    rows.push({
+      loanId: loan.id,
+      borrowerId: loan.borrowerId,
+      outstandingPesewas,
+      daysPastDue,
+      bucket,
+    });
+  }
+
+  return { buckets, par, rows };
+}
+
+export async function buildAgingAnalysisReport(asOfDate?: string) {
   if (!isDatabaseEnabled()) {
     return {
       generatedAt: new Date().toISOString(),
       summary: { current: 0, days1to7: 0, days8to30: 0, days31plus: 0 },
+      par: {
+        totalOutstandingPesewas: 0,
+        par30Pesewas: 0,
+        par60Pesewas: 0,
+        par90Pesewas: 0,
+        par30Count: 0,
+        par60Count: 0,
+        par90Count: 0,
+      },
       rows: [] as Array<{
         loanId: string;
         borrowerId: string;
@@ -1132,51 +1251,32 @@ export async function buildAgingAnalysisReport() {
     };
   }
 
-  const activeLoans = await loanRepo.listLoans({ externalStatus: 'ACTIVE' });
-  const buckets = {
-    current: 0,
-    days1to7: 0,
-    days8to30: 0,
-    days31plus: 0,
-  };
-  const today = new Date().toISOString().slice(0, 10);
-  const rows: Array<{
-    loanId: string;
-    borrowerId: string;
-    outstandingPesewas: number;
-    daysPastDue: number;
-    bucket: keyof typeof buckets;
-  }> = [];
+  const allLoans = await loanRepo.listLoans();
+  const openLoans = allLoans.filter(
+    (loan) => loan.externalStatus === 'ACTIVE' || loan.externalStatus === 'DEFAULTED',
+  );
+  const weeks = await scheduleRepo.listScheduleWeeksForLoans(openLoans.map((loan) => loan.id));
+  const todayIso = asOfDate?.slice(0, 10) || localIsoDate();
 
-  for (const loan of activeLoans) {
-    const weeks = await scheduleRepo.listScheduleWeeks(loan.id);
-    const overdue = weeks.filter(
-      (week) => week.status === 'MISSED' || (week.status === 'PENDING' && week.dueDate < today),
-    );
-    if (overdue.length === 0) {
-      buckets.current += 1;
-      continue;
-    }
-    const oldest = overdue.map((week) => week.dueDate).sort()[0]!;
-    const daysPastDue = Math.max(
-      0,
-      Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${oldest}T00:00:00Z`)) / 86400000),
-    );
-    const bucket =
-      daysPastDue <= 7 ? 'days1to7' : daysPastDue <= 30 ? 'days8to30' : 'days31plus';
-    buckets[bucket] += 1;
-    rows.push({
-      loanId: loan.id,
+  const { buckets, par, rows } = calculateAgingAndParExposure(
+    openLoans.map((loan) => ({
+      id: loan.id,
       borrowerId: loan.borrowerId,
+      externalStatus: loan.externalStatus,
       outstandingPesewas: decimalToPesewas(loan.loanBalance),
-      daysPastDue,
-      bucket,
-    });
-  }
+    })),
+    weeks.map((week) => ({
+      loanId: week.loanId,
+      dueDate: week.dueDate,
+      status: week.status,
+    })),
+    todayIso,
+  );
 
   return {
     generatedAt: new Date().toISOString(),
     summary: buckets,
+    par,
     rows,
   };
 }

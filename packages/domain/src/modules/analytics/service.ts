@@ -1,6 +1,8 @@
 import { listPayments } from '../../db/persistence.js';
 import { isDatabaseEnabled } from '../../db/client.js';
+import { addDaysIso, localIsoDate } from '../../domain/reconciliation/weekday.js';
 import * as paymentRepo from '../../repositories/payment.repository.js';
+import * as scheduleRepo from '../../repositories/loan-schedule.repository.js';
 
 export interface CollectionMetricsQuery {
   period: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
@@ -27,62 +29,81 @@ export interface CollectionMetricsResponse {
   organisationTotal: CollectionMetricSnapshot;
 }
 
-function startOfDay(date: Date): Date {
-  const next = new Date(date);
-  next.setHours(0, 0, 0, 0);
-  return next;
+export interface ScheduledDueInput {
+  dueDate: string;
+  amountPesewas: number;
+  status: string;
+  loanEligible?: boolean;
+  collectorId?: string;
 }
 
-function endOfDay(date: Date): Date {
-  const next = new Date(date);
-  next.setHours(23, 59, 59, 999);
-  return next;
-}
+export function resolveAccraPeriodBounds(
+  period: CollectionMetricsQuery['period'],
+  referenceDateIso: string,
+): { startIso: string; endIso: string; start: Date; end: Date } {
+  const endIso = referenceDateIso;
+  const year = Number(referenceDateIso.slice(0, 4));
+  const month = Number(referenceDateIso.slice(5, 7));
 
-function resolvePeriodBounds(period: CollectionMetricsQuery['period'], referenceDate: Date) {
-  const end = endOfDay(referenceDate);
-
+  let startIso = endIso;
   switch (period) {
-    case 'WEEKLY': {
-      const start = startOfDay(referenceDate);
-      start.setDate(start.getDate() - 6);
-      return { start, end };
-    }
+    case 'WEEKLY':
+      startIso = addDaysIso(endIso, -6);
+      break;
     case 'MONTHLY':
-      return {
-        start: startOfDay(new Date(referenceDate.getFullYear(), referenceDate.getMonth(), 1)),
-        end,
-      };
+      startIso = `${referenceDateIso.slice(0, 7)}-01`;
+      break;
     case 'QUARTERLY': {
-      const quarter = Math.floor(referenceDate.getMonth() / 3);
-      return {
-        start: startOfDay(new Date(referenceDate.getFullYear(), quarter * 3, 1)),
-        end,
-      };
+      const quarterStartMonth = Math.floor((month - 1) / 3) * 3 + 1;
+      startIso = `${year}-${String(quarterStartMonth).padStart(2, '0')}-01`;
+      break;
     }
     case 'YEARLY':
-      return {
-        start: startOfDay(new Date(referenceDate.getFullYear(), 0, 1)),
-        end,
-      };
+      startIso = `${year}-01-01`;
+      break;
     default:
-      return { start: startOfDay(referenceDate), end };
+      startIso = endIso;
   }
+
+  return {
+    startIso,
+    endIso,
+    start: new Date(`${startIso}T00:00:00.000Z`),
+    end: new Date(`${endIso}T23:59:59.999Z`),
+  };
 }
 
-function buildSnapshot(input: {
+export function calculateCollectionRatePercent(
+  collectedPesewas: number,
+  expectedPesewas: number,
+): number {
+  if (expectedPesewas <= 0) {
+    return 0;
+  }
+  return Math.round((collectedPesewas / expectedPesewas) * 100);
+}
+
+export function calculateCollectionMetricsSnapshot(input: {
   period: CollectionMetricsQuery['period'];
   scope: CollectionMetricSnapshot['scope'];
   scopeId: string;
   scopeLabel: string;
-  start: Date;
-  end: Date;
-  payments: Awaited<ReturnType<typeof listPayments>>;
+  startIso: string;
+  endIso: string;
+  payments: Array<{
+    paymentDate: string;
+    amountPesewas: number;
+    status?: string;
+    collectorId?: string;
+  }>;
+  schedules?: ScheduledDueInput[];
   collectorId?: string;
 }): CollectionMetricSnapshot {
-  const filtered = input.payments.filter((payment) => {
-    const recordedAt = new Date(payment.recordedAt);
-    if (recordedAt < input.start || recordedAt > input.end) {
+  const filteredPayments = input.payments.filter((payment) => {
+    if (payment.status !== undefined && payment.status !== 'CONFIRMED') {
+      return false;
+    }
+    if (payment.paymentDate < input.startIso || payment.paymentDate > input.endIso) {
       return false;
     }
     if (input.collectorId && payment.collectorId !== input.collectorId) {
@@ -91,8 +112,24 @@ function buildSnapshot(input: {
     return true;
   });
 
-  const collectedPesewas = filtered.reduce((sum, payment) => sum + payment.amountPesewas, 0);
-  const expectedPesewas = collectedPesewas;
+  const collectedPesewas = filteredPayments.reduce((sum, payment) => sum + payment.amountPesewas, 0);
+  const expectedPesewas = (input.schedules ?? [])
+    .filter((week) => {
+      if (week.loanEligible === false) {
+        return false;
+      }
+      if (week.status === 'SKIPPED' || week.status === 'CANCELLED') {
+        return false;
+      }
+      if (week.dueDate < input.startIso || week.dueDate > input.endIso) {
+        return false;
+      }
+      if (input.collectorId && week.collectorId && week.collectorId !== input.collectorId) {
+        return false;
+      }
+      return true;
+    })
+    .reduce((sum, week) => sum + week.amountPesewas, 0);
 
   return {
     period: input.period,
@@ -101,19 +138,18 @@ function buildSnapshot(input: {
     scopeLabel: input.scopeLabel,
     expectedPesewas,
     collectedPesewas,
-    collectionRatePercent:
-      expectedPesewas === 0 ? (collectedPesewas > 0 ? 100 : 0) : Math.round((collectedPesewas / expectedPesewas) * 100),
-    transactionCount: filtered.length,
-    periodStart: input.start.toISOString(),
-    periodEnd: input.end.toISOString(),
+    collectionRatePercent: calculateCollectionRatePercent(collectedPesewas, expectedPesewas),
+    transactionCount: filteredPayments.length,
+    periodStart: `${input.startIso}T00:00:00.000Z`,
+    periodEnd: `${input.endIso}T23:59:59.999Z`,
   };
 }
 
 export async function getCollectionMetrics(
   query: CollectionMetricsQuery,
 ): Promise<CollectionMetricsResponse> {
-  const referenceDate = new Date(query.referenceDate ?? new Date().toISOString().slice(0, 10));
-  const { start, end } = resolvePeriodBounds(query.period, referenceDate);
+  const referenceDateIso = query.referenceDate?.slice(0, 10) || localIsoDate();
+  const { startIso, endIso, start, end } = resolveAccraPeriodBounds(query.period, referenceDateIso);
   const scope = query.scope ?? 'ORGANISATION';
 
   if (isDatabaseEnabled()) {
@@ -121,79 +157,91 @@ export async function getCollectionMetrics(
       snapshotScope: CollectionMetricSnapshot['scope'],
       scopeId: string,
       scopeLabel: string,
+      expected: number,
       collected: number,
       count: number,
-    ): CollectionMetricSnapshot => {
-      const expected = collected;
-      return {
-        period: query.period,
-        scope: snapshotScope,
-        scopeId,
-        scopeLabel,
-        expectedPesewas: expected,
-        collectedPesewas: collected,
-        collectionRatePercent:
-          expected === 0 ? (collected > 0 ? 100 : 0) : Math.round((collected / expected) * 100),
-        transactionCount: count,
-        periodStart: start.toISOString(),
-        periodEnd: end.toISOString(),
-      };
-    };
+    ): CollectionMetricSnapshot => ({
+      period: query.period,
+      scope: snapshotScope,
+      scopeId,
+      scopeLabel,
+      expectedPesewas: expected,
+      collectedPesewas: collected,
+      collectionRatePercent: calculateCollectionRatePercent(collected, expected),
+      transactionCount: count,
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+    });
 
-    const [orgCollected, orgCount] = await Promise.all([
-      paymentRepo.sumConfirmedPaymentsInRecordedAtRangePesewas(start, end),
-      paymentRepo.countConfirmedPaymentsInRecordedAtRange(start, end),
+    const [orgExpected, orgCollected, orgCount] = await Promise.all([
+      scheduleRepo.sumScheduledDueInRangePesewas(startIso, endIso),
+      paymentRepo.sumConfirmedPaymentsInPaymentDateRangePesewas(startIso, endIso),
+      paymentRepo.countConfirmedPaymentsInPaymentDateRange(startIso, endIso),
     ]);
     const organisationTotal = buildSqlSnapshot(
       'ORGANISATION',
       'organisation',
       'Organisation',
+      orgExpected,
       orgCollected,
       orgCount,
     );
 
     if (scope === 'COLLECTOR' && query.scopeId) {
-      const [collected, count] = await Promise.all([
-        paymentRepo.sumConfirmedPaymentsInRecordedAtRangePesewas(start, end, {
+      const [expected, collected, count] = await Promise.all([
+        scheduleRepo.sumScheduledDueInRangePesewas(startIso, endIso, {
           collectorId: query.scopeId,
         }),
-        paymentRepo.countConfirmedPaymentsInRecordedAtRange(start, end, {
+        paymentRepo.sumConfirmedPaymentsInPaymentDateRangePesewas(startIso, endIso, {
+          collectorId: query.scopeId,
+        }),
+        paymentRepo.countConfirmedPaymentsInPaymentDateRange(startIso, endIso, {
           collectorId: query.scopeId,
         }),
       ]);
+      const collectorSnapshot = buildSqlSnapshot(
+        'COLLECTOR',
+        query.scopeId,
+        query.scopeId,
+        expected,
+        collected,
+        count,
+      );
       return {
-        metrics: [buildSqlSnapshot('COLLECTOR', query.scopeId, query.scopeId, collected, count)],
+        metrics: [collectorSnapshot],
         organisationTotal,
       };
     }
 
-    return { metrics: [organisationTotal], organisationTotal };
+    return {
+      metrics: [organisationTotal],
+      organisationTotal,
+    };
   }
 
   const payments = await listPayments();
-
-  const organisationTotal = buildSnapshot({
+  const organisationTotal = calculateCollectionMetricsSnapshot({
     period: query.period,
     scope: 'ORGANISATION',
     scopeId: 'organisation',
     scopeLabel: 'Organisation',
-    start,
-    end,
+    startIso,
+    endIso,
     payments,
   });
 
   if (scope === 'COLLECTOR' && query.scopeId) {
-    const snapshot = buildSnapshot({
+    const collectorSnapshot = calculateCollectionMetricsSnapshot({
       period: query.period,
       scope: 'COLLECTOR',
       scopeId: query.scopeId,
       scopeLabel: query.scopeId,
-      start,
-      end,
+      startIso,
+      endIso,
       payments,
       collectorId: query.scopeId,
     });
-    return { metrics: [snapshot], organisationTotal };
+    return { metrics: [collectorSnapshot], organisationTotal };
   }
 
   return { metrics: [organisationTotal], organisationTotal };

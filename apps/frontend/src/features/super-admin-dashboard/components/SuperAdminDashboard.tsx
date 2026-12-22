@@ -514,9 +514,9 @@ function OperationalDashboardContent({
                 </dd>
               </div>
               <div>
-                <dt className="text-small text-text-muted">Collected</dt>
+                <dt className="text-small text-text-muted">Collected (this week)</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
-                  <CurrencyAmount value={overview?.collections.totalAmountCollectedPesewas ?? 0} />
+                  <CurrencyAmount value={overview?.collections.collectedThisWeekPesewas ?? 0} />
                 </dd>
               </div>
               <div>
@@ -535,19 +535,19 @@ function OperationalDashboardContent({
               <div>
                 <dt className="text-small text-text-muted">Submitted</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
-                  <CurrencyAmount value={overview?.expenses.totalExpensesPesewas ?? 0} />
+                  <CurrencyAmount value={overview?.expenses.submittedPesewas ?? 0} />
                 </dd>
               </div>
               <div>
                 <dt className="text-small text-text-muted">Approved</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
-                  <CurrencyAmount value={overview?.expenses.operationalCostsPesewas ?? 0} />
+                  <CurrencyAmount value={overview?.expenses.approvedPesewas ?? 0} />
                 </dd>
               </div>
               <div>
                 <dt className="text-small text-text-muted">Pending</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
-                  <CurrencyAmount value={overview?.expenses.cashOutflowPesewas ?? 0} />
+                  <CurrencyAmount value={overview?.expenses.pendingPesewas ?? 0} />
                 </dd>
               </div>
             </dl>

@@ -74,12 +74,19 @@ vi.mock('../../repositories/loan.repository.js', () => ({
 vi.mock('../../repositories/payment.repository.js', () => ({
   sumConfirmedPaymentsPesewas: vi.fn(async () => 0),
   sumConfirmedPaymentsSincePesewas: vi.fn(async () => 0),
+  sumConfirmedPaymentsInPaymentDateRangePesewas: vi.fn(async () => 0),
+  countConfirmedPaymentsInPaymentDateRange: vi.fn(async () => 0),
   sumConfirmedPaymentsByCollector: vi.fn(async () => new Map()),
   listCollectorIdsWithPaymentOnDate: vi.fn(async () => new Set()),
   sumConfirmedPaymentsByCollectorMonth: vi.fn(async () => new Map()),
   listConfirmedPaymentDatesByCollector: vi.fn(async () => new Map()),
   listRecentConfirmedPayments: vi.fn(async () => []),
   listRecentPaymentsForCollector: vi.fn(async () => []),
+}));
+
+vi.mock('../../repositories/loan-schedule.repository.js', () => ({
+  sumScheduledDueInRangePesewas: vi.fn(async () => 0),
+  listScheduleWeeksForLoans: vi.fn(async () => []),
 }));
 
 vi.mock('../../repositories/loan-pool.repository.js', () => ({

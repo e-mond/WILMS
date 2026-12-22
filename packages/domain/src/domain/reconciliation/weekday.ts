@@ -39,6 +39,13 @@ export function localIsoDate(date = new Date()): string {
   }).format(date);
 }
 
+/** Adds deltaDays to a yyyy-mm-dd calendar date safely in UTC. */
+export function addDaysIso(isoDate: string, deltaDays: number): string {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + deltaDays);
+  return date.toISOString().slice(0, 10);
+}
+
 /**
  * Earliest collection day on or after `fromIsoDate` that matches any assigned
  * payment weekday. Returns null when no payment days are available.

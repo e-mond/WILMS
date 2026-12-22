@@ -9,7 +9,9 @@ import { getExpenseSummary } from '../expenses/service.js';
 import { getSettings } from '../settings/service.js';
 import * as loanRepo from '../../repositories/loan.repository.js';
 import * as paymentRepo from '../../repositories/payment.repository.js';
+import * as scheduleRepo from '../../repositories/loan-schedule.repository.js';
 import { decimalToPesewas } from '../../domain/money.js';
+import { addDaysIso, localIsoDate } from '../../domain/reconciliation/weekday.js';
 
 export interface DashboardFinancialOverview {
   capital: {
@@ -24,6 +26,7 @@ export interface DashboardFinancialOverview {
   };
   collections: {
     totalAmountCollectedPesewas: number;
+    collectedThisWeekPesewas: number;
     netCollectionsAfterExpensesPesewas: number;
     outstandingBalancePesewas: number;
     amountDueThisWeekPesewas: number;
@@ -39,6 +42,10 @@ export interface DashboardFinancialOverview {
     totalExpensesPesewas: number;
     operationalCostsPesewas: number;
     cashOutflowPesewas: number;
+    submittedPesewas: number;
+    approvedPesewas: number;
+    pendingPesewas: number;
+    rejectedPesewas: number;
   };
   cashFlow: {
     moneyIn: {
@@ -88,20 +95,56 @@ async function sumAdminFeesCollected(): Promise<number> {
   }
 }
 
+export function calculateLoanOverduePesewas(input: {
+  externalStatus: string;
+  loanBalancePesewas: number;
+  scheduleWeeks: Array<{
+    dueDate: string;
+    status: string;
+    amountPesewas: number;
+    paidPesewas?: number;
+  }>;
+  todayIso: string;
+}): number {
+  if (input.externalStatus !== 'ACTIVE' && input.externalStatus !== 'DEFAULTED') {
+    return 0;
+  }
+  const balance = Math.max(0, input.loanBalancePesewas);
+  if (balance <= 0) {
+    return 0;
+  }
+
+  if (input.scheduleWeeks.length === 0) {
+    return input.externalStatus === 'DEFAULTED' ? balance : 0;
+  }
+
+  const pastDuePesewas = input.scheduleWeeks
+    .filter(
+      (week) =>
+        week.status === 'MISSED' ||
+        week.status === 'OVERDUE' ||
+        (week.status === 'PENDING' && week.dueDate < input.todayIso),
+    )
+    .reduce(
+      (sum, week) => sum + Math.max(0, week.amountPesewas - Math.max(0, week.paidPesewas ?? 0)),
+      0,
+    );
+
+  return Math.min(balance, pastDuePesewas);
+}
+
 /**
  * Single source of truth for executive KPIs:
  * - Pool capital / outstanding / disbursed / collected come from loan_pools aggregates
  * - Collections exclude reversed payments
  * - Expenses reduce operating cash only (never loan principal or pool capital)
- * - Collection rate compares this-week due vs this-week confirmed collections
+ * - Collection rate compares this-week due (from loan_schedules) vs this-week confirmed collections
  */
 export async function buildDashboardFinancialOverview(): Promise<DashboardFinancialOverview> {
-  const today = new Date();
-  const startOfWeek = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()),
-  );
-  startOfWeek.setUTCDate(startOfWeek.getUTCDate() - startOfWeek.getUTCDay());
-  const weekStart = startOfWeek.toISOString().slice(0, 10);
+  const todayAccra = localIsoDate();
+  const todayDate = new Date(`${todayAccra}T00:00:00Z`);
+  const weekStart = addDaysIso(todayAccra, -todayDate.getUTCDay());
+  const weekEnd = addDaysIso(weekStart, 6);
 
   let totalCollectedPesewas = 0;
   let collectedThisWeekPesewas = 0;
@@ -110,13 +153,13 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
     // SQL aggregates — never truncate via listPayments 2000-row default.
     [totalCollectedPesewas, collectedThisWeekPesewas] = await Promise.all([
       paymentRepo.sumConfirmedPaymentsPesewas(),
-      paymentRepo.sumConfirmedPaymentsSincePesewas(weekStart),
+      paymentRepo.sumConfirmedPaymentsInPaymentDateRangePesewas(weekStart, todayAccra),
     ]);
   } else {
     const payments = await listPayments();
     totalCollectedPesewas = payments.reduce((sum, payment) => sum + payment.amountPesewas, 0);
     collectedThisWeekPesewas = payments
-      .filter((payment) => payment.paymentDate >= weekStart)
+      .filter((payment) => payment.paymentDate >= weekStart && payment.paymentDate <= todayAccra)
       .reduce((sum, payment) => sum + payment.amountPesewas, 0);
   }
 
@@ -144,23 +187,52 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
       };
     }
 
-    const loans = await loanRepo.listLoans();
+    const [loans, scheduledWeekDue] = await Promise.all([
+      loanRepo.listLoans(),
+      scheduleRepo.sumScheduledDueInRangePesewas(weekStart, weekEnd),
+    ]);
+    amountDueThisWeekPesewas = scheduledWeekDue;
+
+    const openLoans = loans.filter(
+      (loan) => loan.externalStatus === 'ACTIVE' || loan.externalStatus === 'DEFAULTED',
+    );
+    const scheduleWeeks = await scheduleRepo.listScheduleWeeksForLoans(
+      openLoans.map((loan) => loan.id),
+    );
+    const weeksByLoan = new Map<string, Array<{ dueDate: string; status: string; amountPesewas: number }>>();
+    for (const week of scheduleWeeks) {
+      const entry = {
+        dueDate: week.dueDate,
+        status: week.status,
+        amountPesewas: decimalToPesewas(week.installmentAmount),
+      };
+      const existing = weeksByLoan.get(week.loanId);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        weeksByLoan.set(week.loanId, [entry]);
+      }
+    }
+
     for (const loan of loans) {
       if (loan.externalStatus === 'ACTIVE') {
         activeLoans += 1;
-        amountDueThisWeekPesewas += decimalToPesewas(loan.installmentAmount);
       }
 
       if (
         loan.externalStatus === 'COMPLETED' ||
-        loan.externalStatus === 'DEFAULTED' ||
         loan.externalStatus === 'WRITTEN_OFF'
       ) {
         closedLoans += 1;
       }
 
-      if (loan.externalStatus === 'DEFAULTED') {
-        overdueAmountPesewas += decimalToPesewas(loan.loanBalance);
+      if (loan.externalStatus === 'ACTIVE' || loan.externalStatus === 'DEFAULTED') {
+        overdueAmountPesewas += calculateLoanOverduePesewas({
+          externalStatus: loan.externalStatus,
+          loanBalancePesewas: decimalToPesewas(loan.loanBalance),
+          scheduleWeeks: weeksByLoan.get(loan.id) ?? [],
+          todayIso: todayAccra,
+        });
       }
     }
   }
@@ -180,16 +252,14 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
     };
   }
 
-  // Prefer pool collected when present; otherwise confirmed payment SQL sum.
+  // Prefer confirmed payments sum when available; fall back to pool collected.
   const collectionsPesewas =
-    poolSummary.totalCollectedPesewas > 0 ? poolSummary.totalCollectedPesewas : totalCollectedPesewas;
+    totalCollectedPesewas > 0 ? totalCollectedPesewas : poolSummary.totalCollectedPesewas;
 
   const outstandingBalancePesewas = poolSummary.totalOutstandingPesewas;
   const collectionRatePercent =
-    amountDueThisWeekPesewas === 0
-      ? collectedThisWeekPesewas > 0
-        ? 100
-        : 0
+    amountDueThisWeekPesewas <= 0
+      ? 0
       : Math.min(100, Math.round((collectedThisWeekPesewas / amountDueThisWeekPesewas) * 100));
 
   const settings = await getSettings();
@@ -198,7 +268,7 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
   const adminFeesExpectedPesewas = approvedBorrowerCount * settings.adminFeePesewas;
   const adminFeesOutstandingPesewas = Math.max(0, adminFeesExpectedPesewas - adminFeesCollectedPesewas);
 
-  const expenseSummary = await getExpenseSummary();
+  const expenseSummary = await getExpenseSummary({ referenceDate: todayAccra });
   const totalExpensesPesewas = expenseSummary.yearPesewas;
   // Operating cash only — expenses never reduce loan principal or pool capital.
   const netOperatingCashPesewas =
@@ -231,6 +301,7 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
     },
     collections: {
       totalAmountCollectedPesewas: collectionsPesewas,
+      collectedThisWeekPesewas,
       netCollectionsAfterExpensesPesewas,
       outstandingBalancePesewas,
       amountDueThisWeekPesewas,
@@ -246,6 +317,10 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
       totalExpensesPesewas: totalExpensesPesewas,
       operationalCostsPesewas: expenseSummary.monthPesewas,
       cashOutflowPesewas: expenseSummary.weekPesewas,
+      submittedPesewas: expenseSummary.submittedPesewas,
+      approvedPesewas: expenseSummary.approvedPesewas,
+      pendingPesewas: expenseSummary.pendingPesewas,
+      rejectedPesewas: expenseSummary.rejectedPesewas,
     },
     cashFlow: {
       moneyIn: {

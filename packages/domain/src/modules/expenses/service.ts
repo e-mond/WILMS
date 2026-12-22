@@ -12,6 +12,7 @@ import {
 } from '../../infrastructure/notifications/expense-notifications.js';
 import * as ledgerRepo from '../../repositories/ledger.repository.js';
 import { pesewasToDecimal } from '../../domain/money.js';
+import { addDaysIso, localIsoDate } from '../../domain/reconciliation/weekday.js';
 
 export interface ExpenseRecord {
   id: string;
@@ -354,42 +355,46 @@ export async function reviewExpense(
   return { ...updated };
 }
 
-function isoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+function accraWeekStartIso(todayIso: string): string {
+  const date = new Date(`${todayIso}T00:00:00Z`);
+  return addDaysIso(todayIso, -date.getUTCDay());
 }
 
 export async function getExpenseSummary(filter?: {
   recordedByUserId?: string;
+  referenceDate?: string;
 }): Promise<{
   todayPesewas: number;
   weekPesewas: number;
   monthPesewas: number;
   yearPesewas: number;
+  submittedPesewas: number;
+  approvedPesewas: number;
+  pendingPesewas: number;
+  rejectedPesewas: number;
 }> {
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfWeek = new Date(startOfDay);
-  startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const startOfYear = new Date(now.getFullYear(), 0, 1);
+  const todayIso = filter?.referenceDate?.slice(0, 10) || localIsoDate();
+  const weekStartIso = accraWeekStartIso(todayIso);
+  const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+  const yearStartIso = `${todayIso.slice(0, 4)}-01-01`;
 
   if (isDatabaseEnabled()) {
     const db = getDb();
-    const conditions = [
-      isNull(expenses.deletedAt),
-      eq(expenses.status, 'APPROVED'),
-      sql`${expenses.expenseDate} >= ${isoDate(startOfYear)}`,
-    ];
+    const conditions = [isNull(expenses.deletedAt)];
     if (filter?.recordedByUserId) {
       conditions.push(eq(expenses.recordedByUserId, filter.recordedByUserId));
     }
 
     const [row] = await db
       .select({
-        todayPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.expenseDate} >= ${isoDate(startOfDay)} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
-        weekPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.expenseDate} >= ${isoDate(startOfWeek)} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
-        monthPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.expenseDate} >= ${isoDate(startOfMonth)} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
-        yearPesewas: sql<number>`COALESCE(SUM(${expenses.amountPesewas}), 0)::int`,
+        todayPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'APPROVED' AND ${expenses.expenseDate} >= ${todayIso} AND ${expenses.expenseDate} <= ${todayIso} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        weekPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'APPROVED' AND ${expenses.expenseDate} >= ${weekStartIso} AND ${expenses.expenseDate} <= ${todayIso} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        monthPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'APPROVED' AND ${expenses.expenseDate} >= ${monthStartIso} AND ${expenses.expenseDate} <= ${todayIso} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        yearPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'APPROVED' AND ${expenses.expenseDate} >= ${yearStartIso} AND ${expenses.expenseDate} <= ${todayIso} THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        submittedPesewas: sql<number>`COALESCE(SUM(${expenses.amountPesewas}), 0)::int`,
+        approvedPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'APPROVED' THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        pendingPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'PENDING' THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
+        rejectedPesewas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'REJECTED' THEN ${expenses.amountPesewas} ELSE 0 END), 0)::int`,
       })
       .from(expenses)
       .where(and(...conditions));
@@ -399,21 +404,33 @@ export async function getExpenseSummary(filter?: {
       weekPesewas: Number(row?.weekPesewas ?? 0),
       monthPesewas: Number(row?.monthPesewas ?? 0),
       yearPesewas: Number(row?.yearPesewas ?? 0),
+      submittedPesewas: Number(row?.submittedPesewas ?? 0),
+      approvedPesewas: Number(row?.approvedPesewas ?? 0),
+      pendingPesewas: Number(row?.pendingPesewas ?? 0),
+      rejectedPesewas: Number(row?.rejectedPesewas ?? 0),
     };
   }
 
   const { expenses: items } = await listExpenses(filter);
   const approved = items.filter((entry) => entry.status === 'APPROVED');
-  const sumSince = (date: Date) =>
+  const sumSince = (startIso: string) =>
     approved
-      .filter((entry) => new Date(entry.expenseDate) >= date)
+      .filter((entry) => entry.expenseDate >= startIso && entry.expenseDate <= todayIso)
       .reduce((total, entry) => total + entry.amountPesewas, 0);
 
   return {
-    todayPesewas: sumSince(startOfDay),
-    weekPesewas: sumSince(startOfWeek),
-    monthPesewas: sumSince(startOfMonth),
-    yearPesewas: sumSince(startOfYear),
+    todayPesewas: sumSince(todayIso),
+    weekPesewas: sumSince(weekStartIso),
+    monthPesewas: sumSince(monthStartIso),
+    yearPesewas: sumSince(yearStartIso),
+    submittedPesewas: items.reduce((total, entry) => total + entry.amountPesewas, 0),
+    approvedPesewas: approved.reduce((total, entry) => total + entry.amountPesewas, 0),
+    pendingPesewas: items
+      .filter((entry) => entry.status === 'PENDING')
+      .reduce((total, entry) => total + entry.amountPesewas, 0),
+    rejectedPesewas: items
+      .filter((entry) => entry.status === 'REJECTED')
+      .reduce((total, entry) => total + entry.amountPesewas, 0),
   };
 }
 
