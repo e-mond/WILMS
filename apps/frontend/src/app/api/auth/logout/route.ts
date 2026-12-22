@@ -4,8 +4,9 @@ import { USE_MOCK_SERVICES } from '@/config/api';
 import { rejectInvalidCsrf } from '@/lib/auth/csrf-server';
 import { getClearSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/cookies';
 
-function resolveSessionToken(request: Request): string | undefined {
-  const cookieToken = cookies().get(SESSION_COOKIE_NAME)?.value?.trim();
+async function resolveSessionToken(request: Request): Promise<string | undefined> {
+  const cookieStore = await cookies();
+  const cookieToken = cookieStore.get(SESSION_COOKIE_NAME)?.value?.trim();
   if (cookieToken) {
     return cookieToken;
   }
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
     return csrfFailure;
   }
 
-  const sessionToken = resolveSessionToken(request);
+  const sessionToken = await resolveSessionToken(request);
   if (sessionToken) {
     try {
       await revokeServerSession(request, sessionToken);
