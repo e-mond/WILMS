@@ -102,7 +102,7 @@ groupsRouter.post(
         await groupService.reassignCollector({
           groupId: req.params.id!,
           ...req.body,
-          actorUserId: req.body.actorUserId ?? req.session!.userId,
+          actorUserId: req.session!.userId,
         }),
       );
     } catch (error) {
@@ -148,7 +148,7 @@ groupsRouter.post(
         await groupService.addMember({
           groupId: req.params.id!,
           ...req.body,
-          actorUserId: req.body.actorUserId ?? req.session!.userId,
+          actorUserId: req.session!.userId,
         }),
       );
     } catch (error) {
@@ -167,7 +167,7 @@ groupsRouter.post(
         await groupService.transferMember({
           groupId: req.params.id!,
           ...req.body,
-          actorUserId: req.body.actorUserId ?? req.session!.userId,
+          actorUserId: req.session!.userId,
         }),
       );
     } catch (error) {
@@ -198,7 +198,7 @@ groupsRouter.post(
         await groupService.updateGroupPaymentDay({
           groupId: req.params.id!,
           paymentDay: req.body.paymentDay,
-          actorUserId: req.body.actorUserId ?? req.session!.userId,
+          actorUserId: req.session!.userId,
           reason: req.body.reason,
         }),
       );

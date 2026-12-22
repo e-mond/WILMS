@@ -1,10 +1,19 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { asyncHandler } from '../../http/async-handler.js';
 import { sendData } from '../../http/response.js';
 import { appendAuditEntry, listAuditEntries } from '../../infrastructure/audit/audit-log.js';
 import { PERMISSION } from '../../infrastructure/permissions/matrix.js';
 import { requireAuth } from '../../middleware/authenticate.js';
 import { requirePermission } from '../../middleware/require-permission.js';
+import { validateBody } from '../../middleware/validate-body.js';
+
+const createAuditEntrySchema = z.object({
+  action: z.string().trim().min(1).max(120),
+  targetEntityId: z.string().trim().min(1).max(120),
+  targetEntityType: z.string().trim().min(1).max(80),
+  reason: z.string().trim().max(500).optional(),
+});
 
 export const auditRouter = Router();
 
@@ -12,15 +21,17 @@ auditRouter.use(requireAuth);
 
 auditRouter.post(
   '/audit',
-  requirePermission(PERMISSION.VIEW_AUDIT_LOG),
+  requirePermission(PERMISSION.ACCESS_ADMIN_PORTAL),
+  validateBody(createAuditEntrySchema),
   asyncHandler(async (req, res) => {
+    const input = req.body as z.infer<typeof createAuditEntrySchema>;
     const entry = appendAuditEntry({
-      action: String(req.body.action ?? ''),
+      action: input.action,
       actorId: req.session!.userId,
       actorDisplayName: req.session!.displayName,
-      targetEntityId: String(req.body.targetEntityId ?? ''),
-      targetEntityType: String(req.body.targetEntityType ?? ''),
-      reason: req.body.reason ? String(req.body.reason) : undefined,
+      targetEntityId: input.targetEntityId,
+      targetEntityType: input.targetEntityType,
+      reason: input.reason,
     });
 
     sendData(res, entry, 201);

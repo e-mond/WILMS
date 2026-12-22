@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { env } from '../config/env.js';
+import { getRuntimeSessionSecret } from '../config/env.js';
 import { AppError, ERROR_CODE } from '../http/errors.js';
 import type { UserRole } from '../infrastructure/permissions/matrix.js';
 import { assertSessionActive } from '../modules/auth/session.service.js';
@@ -34,7 +34,7 @@ function encodePayloadBase64(session: SessionUser): string {
 }
 
 function signPayload(payloadBase64: string): string {
-  return createHmac('sha256', env.sessionSecret).update(payloadBase64).digest('base64url');
+  return createHmac('sha256', getRuntimeSessionSecret()).update(payloadBase64).digest('base64url');
 }
 
 function parseSessionPayload(payloadBase64: string): SessionUser | null {

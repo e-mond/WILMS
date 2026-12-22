@@ -4,9 +4,11 @@ import { users } from '../../db/schema/users.js';
 import { AppError, ERROR_CODE } from '../../http/errors.js';
 import type { SessionUser } from '../../middleware/authenticate.js';
 
+const memorySessionVersions = new Map<string, number>();
+
 export async function getUserSessionVersion(userId: string): Promise<number | null> {
   if (!isDatabaseEnabled()) {
-    return 1;
+    return memorySessionVersions.get(userId) ?? 1;
   }
 
   const db = getDb();
@@ -25,6 +27,8 @@ export async function getUserSessionVersion(userId: string): Promise<number | nu
 
 export async function invalidateUserSessions(userId: string): Promise<void> {
   if (!isDatabaseEnabled()) {
+    const current = memorySessionVersions.get(userId) ?? 1;
+    memorySessionVersions.set(userId, current + 1);
     return;
   }
 
@@ -50,6 +54,11 @@ export async function invalidateUserSessions(userId: string): Promise<void> {
 
 export async function assertSessionActive(session: SessionUser): Promise<void> {
   if (!isDatabaseEnabled()) {
+    const currentVersion = memorySessionVersions.get(session.userId) ?? 1;
+    const tokenVersion = session.sessionVersion ?? 1;
+    if (tokenVersion !== currentVersion) {
+      throw new AppError('Session has been revoked.', ERROR_CODE.UNAUTHORIZED, 401);
+    }
     return;
   }
 

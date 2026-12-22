@@ -5,6 +5,7 @@ import type { Application, Express } from 'express';
 import '../config/load-env.js';
 import { createApp } from './app.js';
 import { isServerlessRuntime } from '../config/runtime.js';
+import { env, getRuntimeSessionSecret } from '../config/env.js';
 import { validateEnvironment } from '../config/validate-env.js';
 import { assertProductionMockDisabled } from '../config/mock-guard.js';
 import { registerBuiltInJobHandlers } from '../infrastructure/queue/job-handlers.js';
@@ -32,6 +33,13 @@ function bootstrapOnce(): void {
     for (const error of envReport.errors) {
       logger.error('serverless.env.error', { error });
     }
+  }
+
+  if (
+    process.env.NEXT_PHASE !== 'phase-production-build' &&
+    (process.env.NODE_ENV ?? env.nodeEnv).trim().toLowerCase() === 'production'
+  ) {
+    getRuntimeSessionSecret();
   }
 
   logger.info('serverless.bootstrap', {
