@@ -6,7 +6,7 @@ import { getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/cookies
 import { toAuthSession } from '@/lib/auth/session';
 
 export async function POST(request: Request) {
-  const csrfFailure = rejectInvalidCsrf(request);
+  const csrfFailure = await rejectInvalidCsrf(request);
   if (csrfFailure) {
     return csrfFailure;
   }

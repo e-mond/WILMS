@@ -1,14 +1,15 @@
 import { PageShell } from '@/components/layout/PageShell';
 import { PendingApplicationReview } from '@/features/approval-workflow/components/PendingApplicationReview';
 
-export default function PendingApplicationReviewPage({
+export default async function PendingApplicationReviewPage({
   params,
 }: {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <PendingApplicationReview borrowerId={params.id} />
+      <PendingApplicationReview borrowerId={id} />
     </PageShell>
   );
 }

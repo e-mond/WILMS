@@ -11,11 +11,12 @@ function resolveApiUpstream(): string {
 
 export async function GET(
   request: Request,
-  context: { params: { token: string; linkId: string } },
+  context: { params: Promise<{ token: string; linkId: string }> },
 ): Promise<Response> {
+  const { token, linkId } = await context.params;
   const url = new URL(request.url);
   const destination = url.searchParams.get('url') ?? '';
-  const upstream = `${resolveApiUpstream()}/tracking/click/${context.params.token}/${context.params.linkId}?url=${encodeURIComponent(destination)}`;
+  const upstream = `${resolveApiUpstream()}/tracking/click/${token}/${linkId}?url=${encodeURIComponent(destination)}`;
   const response = await fetch(upstream, { redirect: 'manual', cache: 'no-store' });
 
   const location = response.headers.get('location');

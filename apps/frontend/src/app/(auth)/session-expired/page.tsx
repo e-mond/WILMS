@@ -3,13 +3,14 @@ import { Alert } from '@/components/feedback/Alert';
 import { resolveLoginReturnUrl } from '@/lib/auth/session-expiry';
 
 interface SessionExpiredPageProps {
-  searchParams?: {
+  searchParams?: Promise<{
     next?: string;
-  };
+  }>;
 }
 
-export default function SessionExpiredPage({ searchParams }: SessionExpiredPageProps) {
-  const loginHref = resolveLoginReturnUrl(searchParams?.next);
+export default async function SessionExpiredPage({ searchParams }: SessionExpiredPageProps) {
+  const resolvedSearchParams = await searchParams;
+  const loginHref = resolveLoginReturnUrl(resolvedSearchParams?.next);
 
   return (
     <main

@@ -107,12 +107,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const csrfFailure = rejectInvalidCsrf(request);
+  const csrfFailure = await rejectInvalidCsrf(request);
   if (csrfFailure) {
     return csrfFailure;
   }
 
-  const sessionToken = cookies().get(SESSION_COOKIE_NAME)?.value;
+  const sessionToken = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   if (!sessionToken) {
     return NextResponse.json(
       { error: 'You do not have permission to send test emails.' },

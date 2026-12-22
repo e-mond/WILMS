@@ -44,12 +44,12 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = getServerSession();
+  const session = await getServerSession();
 
   return (
     <html lang="en" className={cn(fontSans.variable, fontSerif.variable)} suppressHydrationWarning>

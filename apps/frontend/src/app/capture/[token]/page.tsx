@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { Alert } from '@/components/feedback/Alert';
 import { extractApiErrorMessage } from '@/lib/api/error-body';
@@ -34,7 +35,8 @@ function resolveCaptureLoadError(status: number, payload: unknown): string {
   return message ?? 'Capture session not found or expired.';
 }
 
-export default function MobileCapturePage({ params }: { params: { token: string } }) {
+export default function MobileCapturePage() {
+  const { token } = useParams<{ token: string }>();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [session, setSession] = useState<CaptureSession | null>(null);
@@ -45,7 +47,7 @@ export default function MobileCapturePage({ params }: { params: { token: string 
   useEffect(() => {
     let cancelled = false;
 
-    void fetch(`/api/wilms/photo-capture/sessions/${params.token}`, { cache: 'no-store' })
+    void fetch(`/api/wilms/photo-capture/sessions/${token}`, { cache: 'no-store' })
       .then(async (response) => {
         const payload = (await response.json().catch(() => null)) as unknown;
 
@@ -67,7 +69,7 @@ export default function MobileCapturePage({ params }: { params: { token: string 
     return () => {
       cancelled = true;
     };
-  }, [params.token]);
+  }, [token]);
 
   useEffect(() => {
     if (session?.status !== 'PENDING' || completed) {
@@ -115,12 +117,12 @@ export default function MobileCapturePage({ params }: { params: { token: string 
     setError(null);
 
     try {
-      const response = await fetch(`/api/wilms/photo-capture/sessions/${params.token}/upload`, {
+      const response = await fetch(`/api/wilms/photo-capture/sessions/${token}/upload`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           purpose: 'borrower-photo',
-          fileName: `${params.token}.jpg`,
+          fileName: `${token}.jpg`,
           mimeType: 'image/jpeg',
           sizeBytes,
           dataUrl,
