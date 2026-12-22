@@ -2,15 +2,16 @@ import { PageShell } from '@/components/layout/PageShell';
 import { PaymentEntryPanel } from '@/features/payment-collection/components/PaymentEntryPanel';
 
 interface PaymentEntryPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-export default function PaymentEntryPage({ params }: PaymentEntryPageProps) {
+export default async function PaymentEntryPage({ params }: PaymentEntryPageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <PaymentEntryPanel borrowerId={params.id} />
+      <PaymentEntryPanel borrowerId={id} />
     </PageShell>
   );
 }

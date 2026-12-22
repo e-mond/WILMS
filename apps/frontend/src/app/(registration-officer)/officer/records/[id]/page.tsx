@@ -1,10 +1,11 @@
 import { PageShell } from '@/components/layout/PageShell';
 import { RecordsFilePanel } from '@/features/records/components/RecordsFilePanel';
 
-export default function OfficerRecordFilePage({ params }: { params: { id: string } }) {
+export default async function OfficerRecordFilePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <RecordsFilePanel borrowerId={params.id} />
+      <RecordsFilePanel borrowerId={id} />
     </PageShell>
   );
 }

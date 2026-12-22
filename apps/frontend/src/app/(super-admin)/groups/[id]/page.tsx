@@ -2,15 +2,16 @@ import { PageShell } from '@/components/layout/PageShell';
 import { GroupProfilePanel } from '@/features/group-management/components/GroupProfilePanel';
 
 interface GroupProfilePageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-export default function GroupProfilePage({ params }: GroupProfilePageProps) {
+export default async function GroupProfilePage({ params }: GroupProfilePageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <GroupProfilePanel groupId={params.id} />
+      <GroupProfilePanel groupId={id} />
     </PageShell>
   );
 }

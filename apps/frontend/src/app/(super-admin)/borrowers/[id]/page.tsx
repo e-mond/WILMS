@@ -2,15 +2,16 @@ import { PageShell } from '@/components/layout/PageShell';
 import { BorrowerProfilePanel } from '@/features/borrower-management/components/BorrowerProfilePanel';
 
 interface BorrowerProfilePageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-export default function BorrowerProfilePage({ params }: BorrowerProfilePageProps) {
+export default async function BorrowerProfilePage({ params }: BorrowerProfilePageProps) {
+  const { id } = await params;
   return (
     <PageShell variant="executive">
-      <BorrowerProfilePanel borrowerId={params.id} />
+      <BorrowerProfilePanel borrowerId={id} />
     </PageShell>
   );
 }
