@@ -337,6 +337,13 @@
       "when": 1786236000000,
       "tag": "0047_max_guarantor_guarantees",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1786322400000,
+      "tag": "0048_borrower_registration_uniqueness",
+      "breakpoints": true
     }
   ]
 }

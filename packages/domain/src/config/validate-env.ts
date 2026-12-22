@@ -14,14 +14,12 @@ export function validateEnvironment(): EnvValidationReport {
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  if (env.nodeEnv === 'production') {
+  if ((process.env.NODE_ENV ?? env.nodeEnv).trim().toLowerCase() === 'production') {
     if (!env.databaseUrl) {
       errors.push('DATABASE_URL is required in production.');
     }
-    if (
-      env.sessionSecret === 'wilms-dev-session-secret-change-me' ||
-      env.sessionSecret === 'wilms-build-placeholder-secret-do-not-use'
-    ) {
+    const runtimeSecret = (process.env.WILMS_SESSION_SECRET?.trim() || env.sessionSecret).trim();
+    if (!runtimeSecret || runtimeSecret === 'wilms-dev-session-secret-change-me') {
       errors.push('WILMS_SESSION_SECRET must be set in production.');
     }
     const serverless =

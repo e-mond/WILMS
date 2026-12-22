@@ -2,6 +2,12 @@ const DEFAULT_PORT = 4000;
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
+const DEV_FALLBACK_SESSION_SECRET = 'wilms-dev-session-secret-change-me';
+
+function isBuildPhase(): boolean {
+  return process.env.NEXT_PHASE === 'phase-production-build';
+}
+
 function resolveSessionSecret(): string {
   const secret = process.env.WILMS_SESSION_SECRET?.trim();
 
@@ -9,21 +15,43 @@ function resolveSessionSecret(): string {
     return secret;
   }
 
-  // Next.js page-data collection and serverless cold starts must not throw at import time.
-  // Runtime validation / request handlers still fail closed when the placeholder is in use.
-  if (
-    process.env.NEXT_PHASE === 'phase-production-build' ||
-    process.env.VERCEL === '1' ||
-    process.env.WILMS_RUNTIME?.trim().toLowerCase() === 'serverless'
-  ) {
-    return 'wilms-build-placeholder-secret-do-not-use';
+  // Next.js page-data collection imports route handlers at build time; do not
+  // embed a fallback secret. Runtime paths fail closed via getRuntimeSessionSecret().
+  if (isBuildPhase()) {
+    return '';
   }
 
   if (nodeEnv === 'production') {
+    if (
+      process.env.VERCEL === '1' ||
+      process.env.WILMS_RUNTIME?.trim().toLowerCase() === 'serverless'
+    ) {
+      return '';
+    }
     throw new Error('WILMS_SESSION_SECRET is required in production.');
   }
 
-  return 'wilms-dev-session-secret-change-me';
+  return DEV_FALLBACK_SESSION_SECRET;
+}
+
+/**
+ * Returns the active session signing/verification secret at runtime.
+ * Fails closed when missing or using the dev default in production.
+ */
+export function getRuntimeSessionSecret(): string {
+  const runtimeSecret = process.env.WILMS_SESSION_SECRET?.trim();
+  const candidate = (runtimeSecret || env.sessionSecret).trim();
+
+  if (!candidate) {
+    throw new Error('WILMS_SESSION_SECRET is required and cannot be empty.');
+  }
+
+  const currentEnv = (process.env.NODE_ENV ?? nodeEnv).trim().toLowerCase();
+  if (currentEnv === 'production' && candidate === DEV_FALLBACK_SESSION_SECRET) {
+    throw new Error('WILMS_SESSION_SECRET must be set to a secure secret in production.');
+  }
+
+  return candidate;
 }
 
 function resolveTrustProxy(): boolean {

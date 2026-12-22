@@ -26,7 +26,7 @@ import {
   requestPasswordReset,
   resetPasswordWithToken,
 } from './password-reset.service.js';
-import { assertSessionActive } from './session.service.js';
+import { assertSessionActive, invalidateUserSessions } from './session.service.js';
 import { notifyInvitationAccepted, notifyLoginAlert } from '../../infrastructure/notifications/event-dispatch.js';
 
 function summarizeUserAgent(userAgent?: string): string | undefined {
@@ -526,6 +526,25 @@ authRouter.get(
     }
 
     sendData(res, { authenticated: true, session: req.session });
+  }),
+);
+
+authRouter.post(
+  '/auth/logout',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const userId = req.session!.userId;
+    await invalidateUserSessions(userId);
+
+    appendAuditEntry({
+      action: 'user.logout',
+      actorId: userId,
+      actorDisplayName: req.session!.displayName,
+      targetEntityId: userId,
+      targetEntityType: 'user',
+    });
+
+    sendData(res, { success: true });
   }),
 );
 

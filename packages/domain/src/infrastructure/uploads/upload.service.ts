@@ -65,6 +65,7 @@ export async function saveUpload(input: {
     mimeType: input.mimeType,
     sizeBytes: providerResult.sizeBytes,
     entityId: input.entityId,
+    ownerUserId: input.ownerUserId,
     uploadedAt: new Date().toISOString(),
     storageKey: providerResult.storageKey,
     url: providerResult.url,

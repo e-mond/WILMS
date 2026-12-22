@@ -1,7 +1,15 @@
+import {
+  BUSINESS_ADDRESS_MAX_LENGTH,
+  BUSINESS_NAME_MAX_LENGTH,
+  BUSINESS_PREMISES_NUMBER_MAX_LENGTH,
+  OCCUPATION_OTHER_MAX_LENGTH,
+  OTHER_OCCUPATION_VALUE,
+} from '@wilms/shared-contracts';
 import { normalizeBorrowerId, validateBorrowerId } from '@wilms/shared-validation';
-import { and, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { appendAuditEntry, listAuditEntries } from '../../infrastructure/audit/audit-log.js';
-import { getDb, isDatabaseEnabled } from '../../db/client.js';
+import { getDb, isDatabaseEnabled, runInTransaction, type WilmsDb } from '../../db/client.js';
+import { borrowers as borrowersTable } from '../../db/schema/borrowers.js';
 import {
   BORROWER_STATUS,
   deleteBorrower,
@@ -497,19 +505,158 @@ export async function getBorrowerReviewDetail(id: string) {
   return await toReview(record, officerDisplayName, sequenceById.get(record.id));
 }
 
+const GHANA_PHONE_REGEX = /^(\+233|0)\d{9}$/;
+const ALLOWED_ID_TYPES = new Set(['GHANA_CARD', 'VOTER_ID', 'PASSPORT']);
+const inMemoryRegistrationLocks = new Set<string>();
+
+function requireTrimmedField(value: unknown, label: string, maxLength?: number): string {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    throw new Error(`VALIDATION:${label} is required.`);
+  }
+  if (maxLength !== undefined && trimmed.length > maxLength) {
+    throw new Error(`VALIDATION:${label} must be ${maxLength} characters or fewer.`);
+  }
+  return trimmed;
+}
+
+function optionalTrimmedField(value: unknown, label: string, maxLength: number): string | undefined {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.length > maxLength) {
+    throw new Error(`VALIDATION:${label} must be ${maxLength} characters or fewer.`);
+  }
+  return trimmed;
+}
+
+function validateGhanaPhoneField(value: unknown, label: string): string {
+  const trimmed = requireTrimmedField(value, label);
+  if (!GHANA_PHONE_REGEX.test(trimmed)) {
+    throw new Error(`VALIDATION:Enter a valid Ghana ${label.toLowerCase()} (+233 or 0 prefix).`);
+  }
+  return trimmed;
+}
+
+async function assertNoDuplicateOrBlacklistedBorrower(
+  phone: string,
+  idType: string,
+  idNumber: string,
+  tx?: WilmsDb,
+): Promise<void> {
+  const normalizedPhone = normalizeGhanaPhone(phone);
+
+  if (isDatabaseEnabled() && tx) {
+    const matches = await tx
+      .select({
+        id: borrowersTable.id,
+        phone: borrowersTable.phone,
+        idType: borrowersTable.idType,
+        idNumber: borrowersTable.idNumber,
+        status: borrowersTable.status,
+      })
+      .from(borrowersTable)
+      .where(
+        and(
+          isNull(borrowersTable.deletedAt),
+          or(
+            and(
+              eq(borrowersTable.idType, idType as typeof borrowersTable.$inferSelect.idType),
+              eq(borrowersTable.idNumber, idNumber),
+            ),
+            sql`regexp_replace(${borrowersTable.phone}, '^\\+?233|^0', '') = ${normalizedPhone.replace(/^233/, '')}`,
+          ),
+        ),
+      );
+
+    for (const match of matches) {
+      if (match.status === BORROWER_STATUS.BLACKLISTED) {
+        throw new Error('VALIDATION:This person is blacklisted and cannot be registered.');
+      }
+      if (match.idType === idType && match.idNumber === idNumber) {
+        throw new Error('DUPLICATE:A borrower with this ID type and number is already registered.');
+      }
+      if (normalizeGhanaPhone(match.phone) === normalizedPhone) {
+        throw new Error('DUPLICATE:A borrower with this phone number is already registered.');
+      }
+    }
+    return;
+  }
+
+  const existing = await listBorrowers();
+  for (const record of existing) {
+    const samePhone = normalizeGhanaPhone(record.phone) === normalizedPhone;
+    const sameId = record.idType === idType && record.idNumber === idNumber;
+    if (!samePhone && !sameId) {
+      continue;
+    }
+    if (record.status === BORROWER_STATUS.BLACKLISTED) {
+      throw new Error('VALIDATION:This person is blacklisted and cannot be registered.');
+    }
+    if (sameId) {
+      throw new Error('DUPLICATE:A borrower with this ID type and number is already registered.');
+    }
+    if (samePhone) {
+      throw new Error('DUPLICATE:A borrower with this phone number is already registered.');
+    }
+  }
+}
+
 export async function registerBorrower(payload: Record<string, unknown>, actorId: string) {
-  const idType = String(payload.idType ?? 'GHANA_CARD');
+  const fullName = requireTrimmedField(payload.fullName, 'Full name');
+  const phone = validateGhanaPhoneField(payload.phone, 'Phone number');
+  const idType = requireTrimmedField(payload.idType ?? 'GHANA_CARD', 'ID type');
+  if (!ALLOWED_ID_TYPES.has(idType)) {
+    throw new Error('VALIDATION:Please select a valid ID type.');
+  }
   const idNumber = assertValidBorrowerId(idType, String(payload.idNumber ?? ''));
 
-  if (payload.guarantorIdType && payload.guarantorIdNumber) {
-    assertValidBorrowerId(String(payload.guarantorIdType), String(payload.guarantorIdNumber));
+  const community = requireTrimmedField(payload.city ?? payload.community, 'Community');
+  const region = requireTrimmedField(payload.region, 'Region');
+  const district = requireTrimmedField(payload.district, 'District');
+  const houseAddress = requireTrimmedField(payload.houseAddress, 'Home address');
+  const gpsAddress = requireTrimmedField(payload.gpsAddress, 'GPS address');
+
+  const businessName = optionalTrimmedField(payload.businessName, 'Business name', BUSINESS_NAME_MAX_LENGTH) ?? '';
+  const businessPremisesNumber = optionalTrimmedField(
+    payload.businessPremisesNumber,
+    'House / stall / shop number',
+    BUSINESS_PREMISES_NUMBER_MAX_LENGTH,
+  );
+  const businessAddress = requireTrimmedField(
+    payload.businessAddress,
+    'Business address',
+    BUSINESS_ADDRESS_MAX_LENGTH,
+  );
+  const typeOfWork = requireTrimmedField(payload.typeOfWork, 'Business type / occupation');
+  const typeOfWorkOther = optionalTrimmedField(
+    payload.typeOfWorkOther,
+    'Other occupation details',
+    OCCUPATION_OTHER_MAX_LENGTH,
+  );
+  if (typeOfWork === OTHER_OCCUPATION_VALUE && !typeOfWorkOther) {
+    throw new Error('VALIDATION:Please specify the business type / occupation.');
+  }
+
+  const guarantorName = requireTrimmedField(payload.guarantorName, 'Guarantor full name');
+  const guarantorPhone = validateGhanaPhoneField(payload.guarantorPhone, 'Guarantor phone number');
+  const guarantorRelationship = requireTrimmedField(payload.guarantorRelationship, 'Guarantor relationship');
+  const guarantorIdType = requireTrimmedField(payload.guarantorIdType, 'Guarantor ID type');
+  if (!ALLOWED_ID_TYPES.has(guarantorIdType)) {
+    throw new Error('VALIDATION:Please select a valid guarantor ID type.');
+  }
+  const guarantorIdNumber = assertValidBorrowerId(guarantorIdType, String(payload.guarantorIdNumber ?? ''));
+
+  if (!isDatabaseEnabled()) {
+    await assertNoDuplicateOrBlacklistedBorrower(phone, idType, idNumber);
   }
 
   const eligibility = await checkGuarantorEligibility({
-    guarantorPhone: String(payload.guarantorPhone ?? ''),
-    guarantorIdNumber: payload.guarantorIdNumber ? String(payload.guarantorIdNumber) : undefined,
-    guarantorName: String(payload.guarantorName ?? ''),
-    borrowerPhone: String(payload.phone ?? ''),
+    guarantorPhone,
+    guarantorIdNumber,
+    guarantorName,
+    borrowerPhone: phone,
     borrowerIdNumber: idNumber,
   });
   if (!eligibility.isEligible) {
@@ -517,9 +664,6 @@ export async function registerBorrower(payload: Record<string, unknown>, actorId
   }
 
   const id = nextBorrowerId();
-  const community = String(payload.city ?? payload.community ?? '');
-  const region = String(payload.region ?? '');
-  const district = String(payload.district ?? '');
   const locationIds = await resolveLocationIdsByNames({
     regionName: region,
     districtName: district,
@@ -527,8 +671,8 @@ export async function registerBorrower(payload: Record<string, unknown>, actorId
   });
   const record: BorrowerRecord = {
     id,
-    fullName: String(payload.fullName ?? ''),
-    phone: String(payload.phone ?? ''),
+    fullName,
+    phone,
     idType,
     idNumber,
     status: BORROWER_STATUS.PENDING,
@@ -539,31 +683,29 @@ export async function registerBorrower(payload: Record<string, unknown>, actorId
     districtId: locationIds.districtId,
     communityId: locationIds.communityId,
     registeredAt: new Date().toISOString(),
-    registeredByOfficerId: String(payload.registeredByOfficerId ?? actorId),
+    registeredByOfficerId: actorId,
     profile: {
       dateOfBirth: String(payload.dateOfBirth ?? ''),
       gender: String(payload.gender ?? 'FEMALE'),
       email: payload.email ? String(payload.email) : undefined,
       nationality: String(payload.nationality ?? 'Ghanaian'),
-      houseAddress: String(payload.houseAddress ?? ''),
-      gpsAddress: String(payload.gpsAddress ?? ''),
+      houseAddress,
+      gpsAddress,
       city: deriveCityTown(district, community),
       region,
       district,
       subDistrictUnit: payload.subDistrictUnit ? String(payload.subDistrictUnit) : undefined,
       electoralArea: payload.electoralArea ? String(payload.electoralArea) : undefined,
-      businessName: String(payload.businessName ?? ''),
-      businessPremisesNumber: payload.businessPremisesNumber
-        ? String(payload.businessPremisesNumber)
-        : undefined,
-      businessAddress: String(payload.businessAddress ?? ''),
-      typeOfWork: String(payload.typeOfWork ?? ''),
-      typeOfWorkOther: payload.typeOfWorkOther ? String(payload.typeOfWorkOther) : undefined,
-      guarantorName: String(payload.guarantorName ?? ''),
-      guarantorPhone: String(payload.guarantorPhone ?? ''),
-      guarantorRelationship: String(payload.guarantorRelationship ?? ''),
-      guarantorIdType: payload.guarantorIdType ? String(payload.guarantorIdType) : undefined,
-      guarantorIdNumber: payload.guarantorIdNumber ? String(payload.guarantorIdNumber) : undefined,
+      businessName,
+      businessPremisesNumber,
+      businessAddress,
+      typeOfWork,
+      typeOfWorkOther,
+      guarantorName,
+      guarantorPhone,
+      guarantorRelationship,
+      guarantorIdType,
+      guarantorIdNumber,
       photoFileName: String(payload.photoFileName ?? 'photo.jpg'),
       photoMimeType: String(payload.photoMimeType ?? 'image/jpeg'),
       photoUploadId: payload.photoUploadId ? String(payload.photoUploadId) : undefined,
@@ -593,7 +735,31 @@ export async function registerBorrower(payload: Record<string, unknown>, actorId
     },
   };
 
-  await saveBorrower(record);
+  if (isDatabaseEnabled()) {
+    const normalizedPhoneKey = `borrower:phone:${normalizeGhanaPhone(phone)}`;
+    const normalizedIdKey = `borrower:id:${idType}:${idNumber}`;
+    await runInTransaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${normalizedPhoneKey}))`);
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${normalizedIdKey}))`);
+      await assertNoDuplicateOrBlacklistedBorrower(phone, idType, idNumber, tx);
+      await saveBorrower(record, tx);
+    });
+  } else {
+    const phoneLock = `phone:${normalizeGhanaPhone(phone)}`;
+    const idLock = `id:${idType}:${idNumber}`;
+    if (inMemoryRegistrationLocks.has(phoneLock) || inMemoryRegistrationLocks.has(idLock)) {
+      throw new Error('DUPLICATE:A concurrent registration with this phone or ID is already in progress.');
+    }
+    inMemoryRegistrationLocks.add(phoneLock);
+    inMemoryRegistrationLocks.add(idLock);
+    try {
+      await assertNoDuplicateOrBlacklistedBorrower(phone, idType, idNumber);
+      await saveBorrower(record);
+    } finally {
+      inMemoryRegistrationLocks.delete(phoneLock);
+      inMemoryRegistrationLocks.delete(idLock);
+    }
+  }
   appendAuditEntry({
     action: AUDIT_ACTION.BORROWER_REGISTERED,
     actorId,

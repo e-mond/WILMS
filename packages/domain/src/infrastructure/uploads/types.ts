@@ -6,6 +6,7 @@ export interface StoredUpload {
   sizeBytes: number;
   url: string;
   entityId?: string;
+  ownerUserId?: string;
   uploadedAt: string;
   storageKey: string;
 }

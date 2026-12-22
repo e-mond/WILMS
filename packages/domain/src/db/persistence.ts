@@ -45,9 +45,9 @@ export async function getBorrower(id: string) {
   return isDatabaseEnabled() ? borrowerRepository.getBorrower(id) : memory.getBorrower(id);
 }
 
-export async function saveBorrower(record: memory.BorrowerRecord) {
+export async function saveBorrower(record: memory.BorrowerRecord, tx?: Parameters<typeof borrowerRepository.saveBorrower>[1]) {
   return isDatabaseEnabled()
-    ? borrowerRepository.saveBorrower(record)
+    ? borrowerRepository.saveBorrower(record, tx)
     : memory.saveBorrower(record);
 }
 

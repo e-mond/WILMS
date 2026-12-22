@@ -14,6 +14,7 @@ function rowToStoredUpload(row: typeof uploads.$inferSelect): StoredUpload {
     sizeBytes: row.sizeBytes,
     url: row.url ?? '',
     entityId: row.entityId ?? undefined,
+    ownerUserId: row.ownerUserId ?? undefined,
     uploadedAt: row.uploadedAt.toISOString(),
     storageKey: row.storageKey,
   };

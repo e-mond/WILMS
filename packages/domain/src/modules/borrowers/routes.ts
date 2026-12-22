@@ -45,6 +45,14 @@ function mapError(error: unknown): never {
       );
     }
 
+    if (error.message.startsWith('DUPLICATE:')) {
+      throw new AppError(
+        error.message.slice('DUPLICATE:'.length),
+        ERROR_CODE.DUPLICATE_TRANSACTION,
+        409,
+      );
+    }
+
     if (error.message === 'UNAUTHORIZED') {
       throw new AppError('You cannot delete this registration.', ERROR_CODE.UNAUTHORIZED, 403);
     }
@@ -371,8 +379,12 @@ borrowersRouter.post(
   '/borrowers',
   requirePermission(PERMISSION.REGISTER_BORROWERS),
   asyncHandler(async (req, res) => {
-    const result = await borrowerService.registerBorrower(req.body, req.session!.userId);
-    sendData(res, result, 201);
+    try {
+      const result = await borrowerService.registerBorrower(req.body ?? {}, req.session!.userId);
+      sendData(res, result, 201);
+    } catch (error) {
+      mapError(error);
+    }
   }),
 );
 
