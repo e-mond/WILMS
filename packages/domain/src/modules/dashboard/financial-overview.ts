@@ -30,6 +30,7 @@ export interface DashboardFinancialOverview {
     netCollectionsAfterExpensesPesewas: number;
     outstandingBalancePesewas: number;
     amountDueThisWeekPesewas: number;
+    amountDueToDatePesewas?: number;
     overdueAmountPesewas: number;
     collectionRatePercent: number;
   };
@@ -133,12 +134,97 @@ export function calculateLoanOverduePesewas(input: {
   return Math.min(balance, pastDuePesewas);
 }
 
+export function calculateWeeklyCollectionRatePercent(
+  collectedToDatePesewas: number,
+  expectedToDatePesewas: number,
+): number {
+  if (expectedToDatePesewas <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((collectedToDatePesewas / expectedToDatePesewas) * 100));
+}
+
+export function computeWeeklyCollectionSummary(input: {
+  referenceDateIso: string;
+  schedules: Array<{
+    dueDate: string;
+    status: string;
+    installmentPesewas: number;
+    loanExternalStatus?: string;
+  }>;
+  payments: Array<{
+    paymentDate: string;
+    amountPesewas: number;
+    status?: string;
+  }>;
+}): {
+  weekStart: string;
+  weekEnd: string;
+  amountDueThisWeekPesewas: number;
+  amountDueToDatePesewas: number;
+  collectedThisWeekPesewas: number;
+  collectionRatePercent: number;
+} {
+  const refDate = new Date(`${input.referenceDateIso}T00:00:00Z`);
+  const weekStart = addDaysIso(input.referenceDateIso, -refDate.getUTCDay());
+  const weekEnd = addDaysIso(weekStart, 6);
+
+  let amountDueThisWeekPesewas = 0;
+  let amountDueToDatePesewas = 0;
+
+  for (const row of input.schedules) {
+    if (
+      row.loanExternalStatus !== undefined &&
+      row.loanExternalStatus !== 'ACTIVE' &&
+      row.loanExternalStatus !== 'COMPLETED' &&
+      row.loanExternalStatus !== 'DEFAULTED'
+    ) {
+      continue;
+    }
+    if (
+      row.status !== 'PENDING' &&
+      row.status !== 'PAID' &&
+      row.status !== 'MISSED' &&
+      row.status !== 'OVERDUE'
+    ) {
+      continue;
+    }
+    if (row.dueDate >= weekStart && row.dueDate <= weekEnd) {
+      amountDueThisWeekPesewas += row.installmentPesewas;
+      if (row.dueDate <= input.referenceDateIso) {
+        amountDueToDatePesewas += row.installmentPesewas;
+      }
+    }
+  }
+
+  const collectedThisWeekPesewas = input.payments
+    .filter(
+      (payment) =>
+        (payment.status === undefined || payment.status === 'CONFIRMED') &&
+        payment.paymentDate >= weekStart &&
+        payment.paymentDate <= input.referenceDateIso,
+    )
+    .reduce((sum, payment) => sum + payment.amountPesewas, 0);
+
+  return {
+    weekStart,
+    weekEnd,
+    amountDueThisWeekPesewas,
+    amountDueToDatePesewas,
+    collectedThisWeekPesewas,
+    collectionRatePercent: calculateWeeklyCollectionRatePercent(
+      collectedThisWeekPesewas,
+      amountDueToDatePesewas,
+    ),
+  };
+}
+
 /**
  * Single source of truth for executive KPIs:
  * - Pool capital / outstanding / disbursed / collected come from loan_pools aggregates
  * - Collections exclude reversed payments
  * - Expenses reduce operating cash only (never loan principal or pool capital)
- * - Collection rate compares this-week due (from loan_schedules) vs this-week confirmed collections
+ * - Weekly collection rate compares week-to-date scheduled due vs week-to-date confirmed collections
  */
 export async function buildDashboardFinancialOverview(): Promise<DashboardFinancialOverview> {
   const todayAccra = localIsoDate();
@@ -172,6 +258,7 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
   let activeLoans = 0;
   let closedLoans = 0;
   let amountDueThisWeekPesewas = 0;
+  let amountDueToDatePesewas = 0;
   let overdueAmountPesewas = 0;
 
   if (isDatabaseEnabled()) {
@@ -187,11 +274,15 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
       };
     }
 
-    const [loans, scheduledWeekDue] = await Promise.all([
+    const [loans, scheduledWeekDue, scheduledDueToDate] = await Promise.all([
       loanRepo.listLoans(),
       scheduleRepo.sumScheduledDueInRangePesewas(weekStart, weekEnd),
+      todayAccra < weekEnd
+        ? scheduleRepo.sumScheduledDueInRangePesewas(weekStart, todayAccra)
+        : Promise.resolve(0),
     ]);
     amountDueThisWeekPesewas = scheduledWeekDue;
+    amountDueToDatePesewas = todayAccra < weekEnd ? scheduledDueToDate : scheduledWeekDue;
 
     const openLoans = loans.filter(
       (loan) => loan.externalStatus === 'ACTIVE' || loan.externalStatus === 'DEFAULTED',
@@ -257,10 +348,10 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
     totalCollectedPesewas > 0 ? totalCollectedPesewas : poolSummary.totalCollectedPesewas;
 
   const outstandingBalancePesewas = poolSummary.totalOutstandingPesewas;
-  const collectionRatePercent =
-    amountDueThisWeekPesewas <= 0
-      ? 0
-      : Math.min(100, Math.round((collectedThisWeekPesewas / amountDueThisWeekPesewas) * 100));
+  const collectionRatePercent = calculateWeeklyCollectionRatePercent(
+    collectedThisWeekPesewas,
+    amountDueToDatePesewas,
+  );
 
   const settings = await getSettings();
   const approvedBorrowerCount = await countBorrowers(BORROWER_STATUS.APPROVED);
@@ -305,6 +396,7 @@ export async function buildDashboardFinancialOverview(): Promise<DashboardFinanc
       netCollectionsAfterExpensesPesewas,
       outstandingBalancePesewas,
       amountDueThisWeekPesewas,
+      amountDueToDatePesewas,
       overdueAmountPesewas,
       collectionRatePercent,
     },

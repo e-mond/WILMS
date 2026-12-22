@@ -116,6 +116,7 @@ export interface DashboardFinancialOverview {
     netCollectionsAfterExpensesPesewas: number;
     outstandingBalancePesewas: number;
     amountDueThisWeekPesewas: number;
+    amountDueToDatePesewas?: number;
     overdueAmountPesewas: number;
     collectionRatePercent: number;
   };

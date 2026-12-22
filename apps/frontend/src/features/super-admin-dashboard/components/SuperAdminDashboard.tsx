@@ -508,19 +508,24 @@ function OperationalDashboardContent({
             </h3>
             <dl className="mt-wilms-4 grid grid-cols-3 gap-wilms-4">
               <div>
-                <dt className="text-small text-text-muted">Expected</dt>
+                <dt className="text-small text-text-muted">Expected (this week)</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
                   <CurrencyAmount value={overview?.collections.amountDueThisWeekPesewas ?? 0} />
                 </dd>
               </div>
               <div>
-                <dt className="text-small text-text-muted">Collected (this week)</dt>
+                <dt className="text-small text-text-muted">Collected (to date)</dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
                   <CurrencyAmount value={overview?.collections.collectedThisWeekPesewas ?? 0} />
                 </dd>
               </div>
               <div>
-                <dt className="text-small text-text-muted">Rate</dt>
+                <dt
+                  className="text-small text-text-muted"
+                  title="Week-to-date confirmed collections divided by scheduled amounts due from Sunday through today"
+                >
+                  Rate (to date)
+                </dt>
                 <dd className="mt-wilms-1 text-heading-3 font-semibold text-text-primary">
                   {overview?.collections.collectionRatePercent ?? 0}%
                 </dd>

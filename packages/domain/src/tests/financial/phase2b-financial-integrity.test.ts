@@ -5,7 +5,10 @@ import {
   getCollectionMetrics,
   resolveAccraPeriodBounds,
 } from '../../modules/analytics/service.js';
-import { calculateLoanOverduePesewas } from '../../modules/dashboard/financial-overview.js';
+import {
+  calculateLoanOverduePesewas,
+  computeWeeklyCollectionSummary,
+} from '../../modules/dashboard/financial-overview.js';
 import { calculateAgingAndParExposure } from '../../modules/enterprise/service.js';
 import {
   __resetExpensesForTests,
@@ -315,6 +318,112 @@ describe('Phase 2B financial integrity regression suite', () => {
       expect(report.rows[0]?.type).toBe('REPAYMENT');
       expect(report.rows[1]?.type).toBe('DISBURSEMENT');
       expect(report.rows[1]?.amountPesewas).toBe(100_000);
+    });
+  });
+
+  describe('Weekly dashboard collection rate semantics', () => {
+    // 2026-08-19 is Wednesday (Sunday = 2026-08-16, Saturday = 2026-08-22).
+    const schedules = [
+      {
+        dueDate: '2026-08-18', // Tuesday
+        status: 'PAID',
+        installmentPesewas: 100_000,
+        loanExternalStatus: 'ACTIVE',
+      },
+      {
+        dueDate: '2026-08-21', // Friday (future relative to Wednesday)
+        status: 'PENDING',
+        installmentPesewas: 150_000,
+        loanExternalStatus: 'ACTIVE',
+      },
+      {
+        dueDate: '2026-08-17', // Monday SKIPPED (must be excluded)
+        status: 'SKIPPED',
+        installmentPesewas: 50_000,
+        loanExternalStatus: 'ACTIVE',
+      },
+    ];
+
+    it('returns 100% on Wednesday when full week is GHc2,500, due to date is GHc1,000, and collected is GHc1,000', () => {
+      const result = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules,
+        payments: [
+          { paymentDate: '2026-08-18', amountPesewas: 100_000, status: 'CONFIRMED' },
+        ],
+      });
+
+      expect(result.weekStart).toBe('2026-08-16');
+      expect(result.weekEnd).toBe('2026-08-22');
+      expect(result.amountDueThisWeekPesewas).toBe(250_000);
+      expect(result.amountDueToDatePesewas).toBe(100_000);
+      expect(result.collectedThisWeekPesewas).toBe(100_000);
+      expect(result.collectionRatePercent).toBe(100);
+    });
+
+    it('returns 50% on Wednesday when due to date is GHc1,000 and collected is GHc500', () => {
+      const result = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules,
+        payments: [
+          { paymentDate: '2026-08-18', amountPesewas: 50_000, status: 'CONFIRMED' },
+        ],
+      });
+
+      expect(result.amountDueThisWeekPesewas).toBe(250_000);
+      expect(result.amountDueToDatePesewas).toBe(100_000);
+      expect(result.collectionRatePercent).toBe(50);
+    });
+
+    it('does not let Friday future instalments affect Wednesday week-to-date denominator', () => {
+      const withFriday = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules,
+        payments: [{ paymentDate: '2026-08-18', amountPesewas: 50_000, status: 'CONFIRMED' }],
+      });
+      const withoutFriday = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules: schedules.filter((row) => row.dueDate !== '2026-08-21'),
+        payments: [{ paymentDate: '2026-08-18', amountPesewas: 50_000, status: 'CONFIRMED' }],
+      });
+
+      expect(withFriday.amountDueToDatePesewas).toBe(withoutFriday.amountDueToDatePesewas);
+      expect(withFriday.collectionRatePercent).toBe(withoutFriday.collectionRatePercent);
+      expect(withFriday.amountDueThisWeekPesewas).toBe(250_000);
+    });
+
+    it('returns 0% when week-to-date expected amount is zero', () => {
+      const result = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules: [
+          {
+            dueDate: '2026-08-21',
+            status: 'PENDING',
+            installmentPesewas: 150_000,
+            loanExternalStatus: 'ACTIVE',
+          },
+        ],
+        payments: [{ paymentDate: '2026-08-18', amountPesewas: 20_000, status: 'CONFIRMED' }],
+      });
+
+      expect(result.amountDueToDatePesewas).toBe(0);
+      expect(result.amountDueThisWeekPesewas).toBe(150_000);
+      expect(result.collectionRatePercent).toBe(0);
+    });
+
+    it('excludes REVERSED and PENDING_SYNC payments from confirmed collections', () => {
+      const result = computeWeeklyCollectionSummary({
+        referenceDateIso: '2026-08-19',
+        schedules,
+        payments: [
+          { paymentDate: '2026-08-18', amountPesewas: 50_000, status: 'CONFIRMED' },
+          { paymentDate: '2026-08-18', amountPesewas: 50_000, status: 'REVERSED' },
+          { paymentDate: '2026-08-19', amountPesewas: 50_000, status: 'PENDING_SYNC' },
+        ],
+      });
+
+      expect(result.collectedThisWeekPesewas).toBe(50_000);
+      expect(result.collectionRatePercent).toBe(50);
     });
   });
 });
