@@ -112,9 +112,11 @@ export interface DashboardFinancialOverview {
   };
   collections: {
     totalAmountCollectedPesewas: number;
+    collectedThisWeekPesewas?: number;
     netCollectionsAfterExpensesPesewas: number;
     outstandingBalancePesewas: number;
     amountDueThisWeekPesewas: number;
+    amountDueToDatePesewas?: number;
     overdueAmountPesewas: number;
     collectionRatePercent: number;
   };
@@ -127,6 +129,10 @@ export interface DashboardFinancialOverview {
     totalExpensesPesewas: number;
     operationalCostsPesewas: number;
     cashOutflowPesewas: number;
+    submittedPesewas?: number;
+    approvedPesewas?: number;
+    pendingPesewas?: number;
+    rejectedPesewas?: number;
   };
   cashFlow: {
     moneyIn: {

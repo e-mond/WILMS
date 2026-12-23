@@ -317,20 +317,27 @@ function computeGroupFinancials(
   memberIds: string[],
   borrowers: BorrowerRecord[],
   payments: Awaited<ReturnType<typeof listPayments>>,
-  stats?: { collectedPesewas: number; activeMembers: number },
+  stats?: {
+    collectedPesewas: number;
+    disbursedPesewas?: number;
+    expectedPesewas?: number;
+    outstandingPesewas?: number;
+    activeMembers: number;
+  },
 ) {
   if (stats) {
-    const disbursedPesewas = stats.collectedPesewas;
+    const disbursedPesewas = stats.disbursedPesewas ?? 0;
+    const expectedPesewas = stats.expectedPesewas ?? 0;
     const collectionRatePercent =
-      disbursedPesewas === 0
-        ? stats.collectedPesewas > 0
-          ? 100
-          : 0
-        : Math.round((stats.collectedPesewas / disbursedPesewas) * 100);
+      expectedPesewas <= 0
+        ? 0
+        : Math.min(100, Math.round((stats.collectedPesewas / expectedPesewas) * 100));
 
     return {
       collectedPesewas: stats.collectedPesewas,
       disbursedPesewas,
+      expectedPesewas,
+      outstandingPesewas: stats.outstandingPesewas ?? 0,
       collectionRatePercent,
       activeMembers: stats.activeMembers,
     };
@@ -342,11 +349,15 @@ function computeGroupFinancials(
   const activeMembers = borrowers.filter(
     (borrower) => memberIds.includes(borrower.id) && borrower.status === BORROWER_STATUS.APPROVED,
   ).length;
-  const disbursedPesewas = collectedPesewas;
-  const collectionRatePercent =
-    disbursedPesewas === 0 ? (collectedPesewas > 0 ? 100 : 0) : Math.round((collectedPesewas / disbursedPesewas) * 100);
 
-  return { collectedPesewas, disbursedPesewas, collectionRatePercent, activeMembers };
+  return {
+    collectedPesewas,
+    disbursedPesewas: 0,
+    expectedPesewas: 0,
+    outstandingPesewas: 0,
+    collectionRatePercent: 0,
+    activeMembers,
+  };
 }
 
 async function resolveOfficerName(): Promise<string> {

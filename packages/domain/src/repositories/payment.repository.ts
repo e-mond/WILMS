@@ -401,6 +401,52 @@ export async function countConfirmedPaymentsInRecordedAtRange(
   return Number(row?.total ?? 0);
 }
 
+/** SQL sum of confirmed payments by Ghana calendar payment_date range. */
+export async function sumConfirmedPaymentsInPaymentDateRangePesewas(
+  startIso: string,
+  endIso: string,
+  options: { collectorId?: string } = {},
+  tx: WilmsDb = getDb(),
+): Promise<number> {
+  const conditions = [
+    eq(payments.status, 'CONFIRMED'),
+    sql`${payments.paymentDate} >= ${startIso}`,
+    sql`${payments.paymentDate} <= ${endIso}`,
+  ];
+  if (options.collectorId) {
+    conditions.push(eq(payments.collectorUserId, options.collectorId));
+  }
+  const [row] = await tx
+    .select({
+      total: sql<number>`COALESCE(SUM(${payments.amountPesewas}), 0)::int`,
+    })
+    .from(payments)
+    .where(and(...conditions));
+  return Number(row?.total ?? 0);
+}
+
+/** SQL count of confirmed payments by Ghana calendar payment_date range. */
+export async function countConfirmedPaymentsInPaymentDateRange(
+  startIso: string,
+  endIso: string,
+  options: { collectorId?: string } = {},
+  tx: WilmsDb = getDb(),
+): Promise<number> {
+  const conditions = [
+    eq(payments.status, 'CONFIRMED'),
+    sql`${payments.paymentDate} >= ${startIso}`,
+    sql`${payments.paymentDate} <= ${endIso}`,
+  ];
+  if (options.collectorId) {
+    conditions.push(eq(payments.collectorUserId, options.collectorId));
+  }
+  const [row] = await tx
+    .select({ total: count() })
+    .from(payments)
+    .where(and(...conditions));
+  return Number(row?.total ?? 0);
+}
+
 /** Collector user IDs with at least one confirmed payment on a calendar date. */
 export async function listCollectorIdsWithPaymentOnDate(
   paymentDate: string,
@@ -442,7 +488,7 @@ export async function sumConfirmedPaymentsByCollectorMonth(
       to_char((payment_date)::date, 'YYYY-MM') AS month_key,
       COALESCE(SUM(amount_pesewas), 0)::int AS total
     FROM payments
-    WHERE status <> 'REVERSED'
+    WHERE status = 'CONFIRMED'
       AND payment_date >= ${fromDateInclusive}
     GROUP BY collector_user_id, to_char((payment_date)::date, 'YYYY-MM')
   `);
@@ -475,7 +521,7 @@ export async function listConfirmedPaymentDatesByCollector(
       collector_user_id AS collector_id,
       payment_date
     FROM payments
-    WHERE status <> 'REVERSED'
+    WHERE status = 'CONFIRMED'
       AND payment_date >= ${fromDateInclusive}
     ORDER BY payment_date DESC
   `);

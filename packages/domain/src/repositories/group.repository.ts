@@ -9,8 +9,13 @@ import {
 } from '../db/schema/groups.js';
 import type { GroupRecord } from '../db/store.js';
 
+import { localIsoDate } from '../domain/reconciliation/weekday.js';
+
 export interface GroupListStats {
   collectedPesewas: number;
+  disbursedPesewas: number;
+  expectedPesewas: number;
+  outstandingPesewas: number;
   activeMembers: number;
 }
 
@@ -116,31 +121,100 @@ export function nextGroupId(): string {
 
 export async function getGroupListStats(): Promise<Map<string, GroupListStats>> {
   const db = getDb();
-  const result = await db.execute(sql`
-    SELECT
-      gm.group_id AS group_id,
-      COALESCE(SUM(CASE WHEN p.status IS DISTINCT FROM 'REVERSED' THEN p.amount_pesewas ELSE 0 END), 0)::int AS collected_pesewas,
-      COUNT(DISTINCT CASE WHEN b.status = ${BORROWER_STATUS.APPROVED} THEN b.id END)::int AS active_members
-    FROM group_members gm
-    LEFT JOIN borrowers b
-      ON b.id = gm.borrower_id
-      AND b.deleted_at IS NULL
-    LEFT JOIN payments p
-      ON p.borrower_id = gm.borrower_id
-    WHERE gm.removed_at IS NULL
-    GROUP BY gm.group_id
-  `);
+  const todayAccra = localIsoDate();
+
+  const [memberRows, paymentRows, loanRows, scheduleRows] = await Promise.all([
+    db.execute(sql`
+      SELECT
+        gm.group_id AS group_id,
+        COUNT(DISTINCT CASE WHEN b.status = ${BORROWER_STATUS.APPROVED} THEN b.id END)::int AS active_members
+      FROM group_members gm
+      LEFT JOIN borrowers b ON b.id = gm.borrower_id AND b.deleted_at IS NULL
+      WHERE gm.removed_at IS NULL
+      GROUP BY gm.group_id
+    `),
+    db.execute(sql`
+      SELECT
+        gm.group_id AS group_id,
+        COALESCE(SUM(p.amount_pesewas), 0)::bigint AS collected_pesewas
+      FROM group_members gm
+      INNER JOIN payments p ON p.borrower_id = gm.borrower_id
+      WHERE gm.removed_at IS NULL
+        AND p.status = 'CONFIRMED'
+      GROUP BY gm.group_id
+    `),
+    db.execute(sql`
+      SELECT
+        gm.group_id AS group_id,
+        COALESCE(SUM(ROUND(
+          CASE
+            WHEN l.disbursed_amount > 0 THEN l.disbursed_amount * 100
+            ELSE l.principal_amount * 100
+          END
+        )), 0)::bigint AS disbursed_pesewas,
+        COALESCE(SUM(ROUND(
+          CASE
+            WHEN l.external_status IN ('ACTIVE', 'DEFAULTED') THEN l.loan_balance * 100
+            ELSE 0
+          END
+        )), 0)::bigint AS outstanding_pesewas
+      FROM group_members gm
+      INNER JOIN loans l ON l.borrower_id = gm.borrower_id
+      WHERE gm.removed_at IS NULL
+        AND l.deleted_at IS NULL
+        AND l.lifecycle_status IN ('DISBURSED', 'ACTIVE', 'COMPLETED', 'DEFAULTED', 'WRITTEN_OFF')
+      GROUP BY gm.group_id
+    `),
+    db.execute(sql`
+      SELECT
+        gm.group_id AS group_id,
+        COALESCE(SUM(ROUND(ls.installment_amount * 100)), 0)::bigint AS expected_pesewas
+      FROM group_members gm
+      INNER JOIN loans l ON l.borrower_id = gm.borrower_id
+      INNER JOIN loan_schedules ls ON ls.loan_id = l.id
+      WHERE gm.removed_at IS NULL
+        AND l.deleted_at IS NULL
+        AND l.lifecycle_status IN ('DISBURSED', 'ACTIVE', 'COMPLETED', 'DEFAULTED')
+        AND l.external_status IN ('ACTIVE', 'COMPLETED', 'DEFAULTED')
+        AND ls.status IN ('PENDING', 'PAID', 'MISSED', 'OVERDUE')
+        AND ls.due_date <= ${todayAccra}
+      GROUP BY gm.group_id
+    `),
+  ]);
 
   const stats = new Map<string, GroupListStats>();
-  for (const row of result.rows as Array<{
+  const ensure = (groupId: string): GroupListStats => {
+    let entry = stats.get(groupId);
+    if (!entry) {
+      entry = {
+        collectedPesewas: 0,
+        disbursedPesewas: 0,
+        expectedPesewas: 0,
+        outstandingPesewas: 0,
+        activeMembers: 0,
+      };
+      stats.set(groupId, entry);
+    }
+    return entry;
+  };
+
+  for (const row of memberRows.rows as Array<{ group_id: string; active_members: number }>) {
+    ensure(row.group_id).activeMembers = Number(row.active_members ?? 0);
+  }
+  for (const row of paymentRows.rows as Array<{ group_id: string; collected_pesewas: string | number }>) {
+    ensure(row.group_id).collectedPesewas = Number(row.collected_pesewas ?? 0);
+  }
+  for (const row of loanRows.rows as Array<{
     group_id: string;
-    collected_pesewas: number;
-    active_members: number;
+    disbursed_pesewas: string | number;
+    outstanding_pesewas: string | number;
   }>) {
-    stats.set(row.group_id, {
-      collectedPesewas: Number(row.collected_pesewas ?? 0),
-      activeMembers: Number(row.active_members ?? 0),
-    });
+    const entry = ensure(row.group_id);
+    entry.disbursedPesewas = Number(row.disbursed_pesewas ?? 0);
+    entry.outstandingPesewas = Number(row.outstanding_pesewas ?? 0);
+  }
+  for (const row of scheduleRows.rows as Array<{ group_id: string; expected_pesewas: string | number }>) {
+    ensure(row.group_id).expectedPesewas = Number(row.expected_pesewas ?? 0);
   }
 
   return stats;

@@ -103,7 +103,7 @@ export async function buildExecutiveDashboard(input?: {
     await Promise.all([
       getDashboardSummary({ userId: input?.userId }),
       buildWriteOffReport(),
-      buildAgingAnalysisReport(),
+      buildAgingAnalysisReport(input?.asOfDate),
       buildOpsStatusReport(),
       getExpenseSummary(),
       getReconciliationOpsSnapshot({ asOfDate: input?.asOfDate }).catch(() => null),
@@ -123,13 +123,22 @@ export async function buildExecutiveDashboard(input?: {
       ? Math.round((overview.expenses.totalExpensesPesewas / collected) * 1000) / 10
       : 0;
 
-  const par30 = aging.summary.days1to7 + aging.summary.days8to30;
-  const par60 = aging.summary.days8to30;
-  const par90 = aging.summary.days31plus;
-  const activeLoans = aging.summary.current + par30 + par90;
-  const par30Rate = activeLoans > 0 ? Math.round((par30 / activeLoans) * 1000) / 10 : 0;
-  const par60Rate = activeLoans > 0 ? Math.round((par60 / activeLoans) * 1000) / 10 : 0;
-  const par90Rate = activeLoans > 0 ? Math.round((par90 / activeLoans) * 1000) / 10 : 0;
+  const totalOutstandingExposure = aging.par.totalOutstandingPesewas;
+  const par30 = aging.par.par30Pesewas;
+  const par60 = aging.par.par60Pesewas;
+  const par90 = aging.par.par90Pesewas;
+  const par30Rate =
+    totalOutstandingExposure > 0
+      ? Math.round((par30 / totalOutstandingExposure) * 1000) / 10
+      : 0;
+  const par60Rate =
+    totalOutstandingExposure > 0
+      ? Math.round((par60 / totalOutstandingExposure) * 1000) / 10
+      : 0;
+  const par90Rate =
+    totalOutstandingExposure > 0
+      ? Math.round((par90 / totalOutstandingExposure) * 1000) / 10
+      : 0;
 
   const pools = overview.capital;
   const poolUtilization =
